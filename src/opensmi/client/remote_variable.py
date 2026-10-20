@@ -123,9 +123,12 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
                 ua.attribute_ids.AttributeIds.UserAccessLevel,
             ]
         )
-        assert raw_user_access_level.Value is not None
-        user_access_level: set[ua.AccessLevel] = ua.AccessLevel.parse_bitfield(raw_user_access_level.Value.Value)
-        self._is_writable = ua.AccessLevel.CurrentWrite in user_access_level
+
+        try:
+            user_access_level: set[ua.AccessLevel] = ua.AccessLevel.parse_bitfield(raw_user_access_level.Value.Value)  # pyright: ignore[reportOptionalMemberAccess]
+            self._is_writable = ua.AccessLevel.CurrentWrite in user_access_level
+        except Exception as err:
+            self.logger.warning("Could not parse user access level", reason=err)
 
         node_type_node_id: NodeId | None = data_type_data_value.Value.Value  # type: ignore
 
