@@ -25,7 +25,7 @@ from asyncua.common.subscription import DataChangeNotif
 from asyncua.crypto.cert_gen import generate_private_key, generate_self_signed_app_certificate
 from asyncua.crypto.security_policies import SECURITY_POLICY_TYPE_MAP
 from asyncua.ua import SecurityPolicyType, UaError
-from asyncua.ua.uaerrors import BadUserAccessDenied
+from asyncua.ua.uaerrors import BadIdentityTokenInvalid, BadIdentityTokenRejected, BadUserAccessDenied
 from cryptography import x509
 from cryptography.hazmat._oid import ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import serialization
@@ -225,10 +225,15 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             except ConnectionRefusedError as err:
                 last_exc = err
                 self.logger.warning("Could not connect, ConnectionRefusedError!")
-            except BadUserAccessDenied as err:  # most users are only allowed 1 simultaneous login
-                # TODO(CaHa): how to differentiate wrong password?
+            except BadIdentityTokenRejected as err:
+                # most users are only allowed 1 simultaneous login, but we can try again and may succeed.
                 last_exc = err
-                self.logger.warning("Could not login, BadUserAccessDenied!")
+                self.logger.warning("Could not connect, user already logged in elsewhere!")
+            except (BadUserAccessDenied, BadIdentityTokenInvalid) as err:
+                # wrong credentials -> retry useless
+                last_exc = err
+                msg = "Could not login, wrong credentials!"
+                raise ConnectionRefusedError(msg) from last_exc
             except UaError as err:
                 last_exc = err
                 self.logger.warning(f"Could not connect: {err}")
