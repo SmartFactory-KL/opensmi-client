@@ -329,6 +329,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             self.logger.warning("Could not not load custom data type definitions!", reason=err)
 
         # iterate through server namespace array to figure out correct namespace indexes
+        self._namespace_map.clear()
         for ns_idx, namespace in enumerate(await self.ua_client.get_namespace_array()):
             self._namespace_map[namespace] = ns_idx
 
