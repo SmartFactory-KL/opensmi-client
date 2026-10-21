@@ -41,7 +41,7 @@ classifiers = [
 requires-python = ">=3.11"
 
 dependencies = [
-    "asyncua~=2.0.1",
+    "asyncua~=2.1.0",
     "opensmi-core~=0.5.0",
 ]
 
