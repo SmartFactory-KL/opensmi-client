@@ -11,7 +11,7 @@ import contextlib
 import datetime
 import uuid
 from asyncio import Task
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Iterable, Mapping
 from enum import Enum
 from pathlib import PurePosixPath
 from typing import Any, ClassVar, Never, Self
@@ -369,19 +369,20 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
 
     async def _browse_machines(self) -> None:
         """Iterate through all machines."""
-        ua_machines = self._ua_client.get_node(
-            ua.NodeId(
-                Identifier=ua.Int32(1001),  # Machines
-                NamespaceIndex=self.ua_get_namespace_index("http://opcfoundation.org/UA/Machinery/"),
-            ),
-        )
-
-        result = await get_children_browse_names(ua_machines)
-        if not len(result):
-            self.logger.warning(
-                "No standard 'Machines' object found! Fallback to browsing.",
-                ua_node_id=ua_machines.nodeid.to_string(),
+        result: Mapping[Node, ua.QualifiedName] = {}
+        try:
+            ua_machines = self._ua_client.get_node(
+                ua.NodeId(
+                    Identifier=ua.Int32(1001),  # Machines
+                    NamespaceIndex=self.ua_get_namespace_index("http://opcfoundation.org/UA/Machinery/"),
+                ),
             )
+            result = await get_children_browse_names(ua_machines)
+        except (KeyError, UaError) as err:
+            self.logger.warning("Standard 'Machines' lookup failed.", reason=str(err))
+
+        if not result:
+            self.logger.warning("No standard 'Machines' object found! Fallback to browsing.")
             # raises if 'Machines' node does not exist
             ua_machines = await get_child_without_ns(self._ua_client.get_objects_node(), browse_name="Machines")
             result = await get_children_browse_names(ua_machines)
