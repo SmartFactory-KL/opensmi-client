@@ -92,6 +92,7 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
             ua_dependency_of_node_ids=[node_id.to_string() for node_id in self._dependency_of],
             current_state=self.current_state.name,
             is_suspendable=self.suspendable,
+            is_finite=self.is_finite,
         )
 
     async def _browse_state_machine(self, ua_node: Node) -> None:
@@ -245,3 +246,8 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
         assert parent_node is not None
         self._ua_type = await get_type_definition(parent_node)
         return self._ua_type
+
+    @property
+    def is_finite(self) -> bool:
+        """Whether the remote skill is finite or not (= continuous)."""
+        return self.ua_type.lower().startswith("finite")

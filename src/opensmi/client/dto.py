@@ -80,6 +80,9 @@ class RemoteSkillDTO(RemoteCallableDTO):
 
     current_state: str
     is_suspendable: bool
+    """Whether the skill is suspendable or not."""
+    is_finite: bool
+    """Whether the skill is finite or not (= continuous)."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
