@@ -14,7 +14,7 @@ from asyncio import Task
 from collections.abc import Awaitable, Iterable
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Any, Never, Self
+from typing import Any, ClassVar, Never, Self
 
 import structlog
 from asyncua import ua
@@ -64,10 +64,16 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
     After connecting to a server for the first time, it's address space needs to be browsed. If
     your application only requires certain parts of the address space, i.e. only components, you can
     skip unnecessary browsing by setting the ``browse_*`` options of the constructor accordingly. This
-    will speed up the connection speed.
+    will speed up the browsing phase of the connection.
+
+    **Note**
+
+    Due to an ``asyncua`` limitation, custom data types are stored globally. Connections to servers with
+    conflicting custom data types need isolation!
     """
 
     _browse_rules: tuple[BrowseRule, ...]
+    custom_type_definitions: ClassVar[dict[str, type]] = {}
 
     def __init__(
         self,
@@ -144,8 +150,6 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         self.logger = structlog.getLogger(__name__, url=url, username=username)
 
         self._state_update_task: Task[Never] | None = None
-
-        self.custom_type_definitions: dict[str, type] = {}
 
         # signals
         self.status_changed = Signal[RemoteServerStatus]()
@@ -317,9 +321,12 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         await self._ua_client.connect()
 
         try:
-            self.custom_type_definitions = await self._ua_client.load_data_type_definitions()
-        except:
-            self.logger.warning("Could not not load custom data type definitions!")
+            # TODO(CaHa): asyncua stores loaded data types globally(!) and also does not return already existing ones
+            # tracked upstream @ https://github.com/FreeOpcUa/opcua-asyncio/issues/2066
+            # the overwrite_existing parameter does nothing
+            RemoteServer.custom_type_definitions.update(await self._ua_client.load_data_type_definitions())
+        except Exception as err:
+            self.logger.warning("Could not not load custom data type definitions!", reason=err)
 
         # iterate through server namespace array to figure out correct namespace indexes
         for ns_idx, namespace in enumerate(await self.ua_client.get_namespace_array()):
