@@ -226,25 +226,22 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             try:
                 await self._connect()
                 break
-            except ConnectionRefusedError as err:
-                last_exc = err
-                self.logger.warning("Could not connect, ConnectionRefusedError!")
             except BadIdentityTokenRejected as err:
                 # most users are only allowed 1 simultaneous login, but we can try again and may succeed.
                 last_exc = err
-                self.logger.warning("Could not connect, user already logged in elsewhere!")
+                self.logger.warning("Could not connect!", reason="user already logged in elsewhere!")
             except (BadUserAccessDenied, BadIdentityTokenInvalid) as err:
                 # wrong credentials -> retry useless
                 last_exc = err
                 msg = "Could not login, wrong credentials!"
                 raise ConnectionRefusedError(msg) from last_exc
-            except UaError as err:
+            except (OSError, UaError) as err:
                 last_exc = err
-                self.logger.warning(f"Could not connect: {err}")
+                self.logger.warning("Could not connect!", reason=str(err))
 
             attempt += 1
             if max_retries is not None and attempt > max_retries:  # give up after optional max_retries argument
-                msg = f"Reached maximum number of attempts ({max_retries}), giving up! Last error: {last_exc}"
+                msg = f"Reached maximum number of retries ({max_retries}), giving up! Last error: {last_exc}"
                 raise ConnectionError(msg) from last_exc
 
             msg = f"Trying to connect again in {delay} seconds"
