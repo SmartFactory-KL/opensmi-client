@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
@@ -20,7 +20,7 @@ from opensmi.core.subscription_manager import UaDataChangeSubscriber
 from opensmi.core.ua_node_util import get_children_browse_names
 from typing_extensions import override
 
-from opensmi.client.common import gather
+from opensmi.client.common import gather, ua_read_values, ua_unwrap
 from opensmi.client.dto import RemoteLockDTO
 from opensmi.client.remote_server import RemoteServer
 from opensmi.client.remote_ua_object import RemoteUaObject
@@ -43,6 +43,18 @@ class RemoteLockUaNodes:
     BreakLock: ua.NodeId
     ExitLock: ua.NodeId
     RenewLock: ua.NodeId
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class RemoteLockState:
+    """Data class for a snapshot of the state of a `RemoteLock`."""
+
+    locked: bool
+    locked_since: datetime | None
+    locking_user: str
+    locking_client: str
+    remaining_lock_time_ms: int | None
+    locked_by_us: bool
 
 
 class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
@@ -343,14 +355,94 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
     async def ua_on_data_change(self, node: Node, val: Any, data: DataChangeNotif) -> None:
         match node.nodeid:
             case self._ua_nodes.Locked:
-                self._locked = val
-                self._locked_since = data.monitored_item.Value.ServerTimestamp if val else None
-                await self.locked_changed.send(self, self._locked)
+                await self._apply_state(
+                    locked=val,
+                    locked_since=data.monitored_item.Value.ServerTimestamp if val else None,
+                )
             case self._ua_nodes.LockingUser:
-                self._locking_user = val
-                await self.locking_user_changed.send(self, self._locking_user)
+                await self._apply_state(locking_user=val)
             case self._ua_nodes.LockingClient:
-                self._locking_client = val
+                await self._apply_state(locking_client=val)
             case self._ua_nodes.RemainingLockTime:
-                self._remaining_lock_time_ms = val
-                await self._check_renew_due()
+                await self._apply_state(remaining_ms=val)
+
+    async def _apply_state(
+        self,
+        *,
+        locked: bool | None = None,
+        locked_since: datetime | None = None,
+        locking_user: str | None = None,
+        locking_client: str | None = None,
+        remaining_ms: int | None = None,
+    ) -> None:
+        if locking_client is not None:
+            self._locking_client = locking_client
+
+        if remaining_ms is not None:
+            self._remaining_lock_time_ms = remaining_ms
+
+        if locking_user is not None and locking_user != self._locking_user:
+            self._locking_user = locking_user
+            await self.locking_user_changed.send(self, locking_user)
+
+        if locked is not None and locked != self._locked:
+            self._locked = locked
+            if locked:
+                self._locked_since = locked_since or datetime.now(UTC)
+            else:
+                self._locked_since = None
+            await self.locked_changed.send(self, locked)
+
+        if remaining_ms is not None:
+            await self._check_renew_due()
+
+    async def read_state(self, *, update_cache: bool = True) -> RemoteLockState:
+        """Read the current lock state from the server (bypasses the subscription cache).
+
+        :param update_cache: Also apply the result to the cached properties and emit signals for changes,
+            so that ``locked_by_us`` etc. are consistent once this returns.
+        :raises OpenSmiRuntimeError: If a node could not be read or returned no value.
+        """
+        data_values: list[ua.DataValue] = await ua_read_values(
+            node_ids=(
+                self._ua_nodes.Locked,
+                self._ua_nodes.LockingUser,
+                self._ua_nodes.LockingClient,
+                self._ua_nodes.RemainingLockTime,
+            ),
+            ua_client=self.server.ua_client,
+        )
+        assert len(data_values) == 4
+
+        locked = bool(ua_unwrap(data_values[0]))
+        locked_since: datetime | None = data_values[0].ServerTimestamp or datetime.now(UTC)
+        locking_user = ua_unwrap(data_values[1]) or ""
+        locking_client = ua_unwrap(data_values[2]) or ""
+        remaining: int | None = ua_unwrap(data_values[3])
+
+        # Consistency: while unlocked, user/client/remaining are meaningless
+        if not locked:
+            locked_since = None
+            locking_user = ""
+            locking_client = ""
+            remaining = None
+
+        state = RemoteLockState(
+            locked=locked,
+            locked_since=locked_since,
+            locking_user=locking_user,
+            locking_client=locking_client,
+            remaining_lock_time_ms=remaining if locked and remaining is not None else None,
+            locked_by_us=locked and locking_user == self.server.username,
+        )
+
+        if update_cache:
+            await self._apply_state(
+                locked=state.locked,
+                locked_since=locked_since,
+                locking_user=state.locking_user,
+                locking_client=state.locking_client,
+                remaining_ms=state.remaining_lock_time_ms,
+            )
+
+        return state
