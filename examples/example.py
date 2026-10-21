@@ -4,14 +4,18 @@
 
 """This example connects to the local dummy server using the "production" config, started separately (run_dummy.py).
 
-First, it sets the module from the cold start up and then executes a skill to show how it works.
+First, it sets the machine from the cold start up (if required) and then executes a skill to show how it works.
 """
 
 import asyncio
 
 from opensmi.core import SkillState
 
-from opensmi.client import RemoteServer
+from opensmi.client import RemoteServer, RemoteSkill
+
+
+async def skill_state_update(skill: RemoteSkill, state: SkillState) -> None:
+    print(f"Skill `{skill.name}` now in state `{state.name}`")
 
 
 async def main():
@@ -22,39 +26,27 @@ async def main():
 
         for skill_name, skill in machine.skill_set.items():  # iterate through available skills as demonstration
             print(f"Skill '{skill_name}' is in state '{skill.current_state.name}'")
+            skill.state_changed.connect(skill_state_update)  # get notified of skill state changes
 
-        # Step 1: Lock the module
+        # Step 1: acquire lock the machine
         assert machine.lock is not None
         await machine.lock.init_lock()
 
-        try:
-            # Step 2: Reset & then start the StartupSkill
-            startup_skill = machine.skill_set["StartupSkill"]
+        # Step 2: Reset & then start the StartupSkill if required
+        startup_skill = machine.skill_set["StartupSkill"]
 
-            await startup_skill.reset()
-            await startup_skill.wait_for_state(SkillState.READY)
-            await startup_skill.start()
-            await startup_skill.wait_for_state(SkillState.RUNNING)
-        except:
-            pass  # TODO check if the module is actually ready
+        if startup_skill.current_state != SkillState.RUNNING:
+            if startup_skill.current_state != SkillState.READY:
+                await startup_skill.reset(wait=True)
+            await startup_skill.start(wait=True)
 
-        # Step ?: Module should be ready now
-
-        # Step 5: Profit!
+        # Step 3: Machine should be ready now, use it :)
         skill = machine.skill_set["DummySkill"]
         print("parameters before:", await skill.parameter_set.read_all())
         await skill.parameter_set.write_all({"x": 5, "y": 42})
-        await skill.start()
-        await skill.wait_for_state(SkillState.COMPLETED)
+        await skill.start(wait=True)
         print("results:", await skill.final_result_data.read_all())
-        await skill.reset()  # reset after getting the results!
-        await skill.wait_for_state(SkillState.READY)
-
-        try:
-            async with asyncio.timeout(1):
-                await skill.wait_for_state(SkillState.RUNNING)  # will not happen :)
-        except asyncio.exceptions.TimeoutError:
-            print("As expected, the skill didn't start on its own...")
+        await skill.reset(wait=True)  # reset after getting the results!
 
 
 if __name__ == "__main__":
