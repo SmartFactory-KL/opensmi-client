@@ -58,7 +58,36 @@ class RemoteLockState:
 
 
 class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
-    """The remote interface for a server-side `Lock`."""
+    """The remote interface for a server-side `Lock`.
+
+    **State model**
+
+    The state properties (`locked`, `locked_since`, `locking_user`, `locking_client`, `locked_by_us`,
+    `remaining_lock_time_ms`) are a local cache fed by an OPC UA data-change subscription. They are only
+    eventually consistent with the server:
+
+    - They can lag by up to one publishing interval, including right after `init_lock`, `break_lock`,
+      `exit_lock` or `renew_lock` returns.
+    - Nodes are notified separately, so values may briefly disagree with each other.
+    - A notification queued before a `read_state` call can arrive after it and briefly revert a field.
+    - `remaining_lock_time_ms` is the last reported value and is not counted down locally.
+
+    **Intended use**
+
+    Use the cache for displaying status and reacting to changes made by others. A successful `init_lock` or
+    `break_lock` means we hold the lock; there is no need to wait for `locked_by_us`. The server enforces
+    lock ownership, so a stale cache can at worst cause a rejected call, never an unauthorized one.
+
+    Use `read_state` when the exact state is needed. It reads all nodes in one request, returns an immutable
+    consistent snapshot and by default updates the cache.
+
+    **Signals**
+
+    `locked_changed` and `locking_user_changed` fire only when the cached value changes, from any source,
+    and can occasionally flicker. `renew_due` fires while we hold the lock and the remaining time is below
+    `renew_threshold` (a fraction of the maximum), at most every `renew_retry_seconds`. A spurious
+    `renew_due` is harmless.
+    """
 
     _ua_nodes: RemoteLockUaNodes
     _max_inactive_lock_time_ms: int
@@ -122,34 +151,41 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
 
     @property
     def locked(self) -> bool:
-        """Whether the module is locked."""
+        """Whether the corresponding machine/component is locked. Cached, see the class docstring."""
         return self._locked
 
     @property
     def locking_user(self) -> str:
-        """Empty when module is unlocked, otherwise name of the locking user."""
+        """Name of the locking user, empty when unlocked. Cached, see the class docstring."""
         return self._locking_user
 
     @property
     def locked_since(self) -> datetime | None:
-        """Return the time when the current user locked the asset. Is ``None`` when Lock is unlocked."""
+        """When the lock was acquired, ``None`` when unlocked. Cached, see the class docstring.
+
+        Taken from the server timestamp of the notification or read; falls back to local time if the server
+        provides none, so treat it as approximate.
+        """
         return self._locked_since
 
     @property
     def locking_client(self) -> str:
-        """Empty when module is unlocked, otherwise hostname of the locking user."""
+        """Hostname of the locking client, empty when unlocked. Cached, see the class docstring."""
         return self._locking_client
 
     @property
     def locked_by_us(self) -> bool:
-        """Whether the lock is owned by us."""
+        """Whether `locked` and `locking_user` equals the server username. Derived from cached values.
+
+        Can lag behind the server, e.g. right after `init_lock`. Use `read_state` for an exact answer.
+        """
         return self.locked and self.locking_user == self.server.username
 
     @property
     def remaining_lock_time_ms(self) -> int | None:
-        """Return the remaining lock time in milliseconds. Read-only property.
+        """Remaining lock time in ms as last reported by the server, ``None`` when unlocked.
 
-        Check this regularly to know when to renew the lock with `renew_lock`.
+        Cached and not counted down locally. Renewal is normally driven by `renew_due`, not by polling this.
         """
         if not self.locked:
             return None
@@ -157,11 +193,10 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
 
     @property
     def max_inactive_lock_time_ms(self) -> int:
-        """Return the maximum (inactive) lock time in milliseconds.
+        """Maximum inactive lock time in ms.
 
-        Only read once from server during initialization, assumed to be constant.
-        If the server did not provide this information, the default value from a corresponding argument
-        to `__init__` will be used.
+        Read once from the server during initialization (assumed constant), otherwise the default from
+        `__init__`. Raised automatically if the server reports a larger remaining time.
         """
         return self._max_inactive_lock_time_ms
 
@@ -202,19 +237,44 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
     # -------------------------------------------------------------------------------------------------------
 
     async def init_lock(self) -> None:
-        """Occupy the lock, will fail when already locked."""
+        """Acquire the lock.
+
+        On success, we hold the lock; there is no need to wait for `locked_by_us`. The cache is updated
+        by the subscription and may show the old state for up to one publishing interval.
+
+        :raises UaError: If the server rejects the call, e.g. the lock is already held or the user is not permitted.
+        """
         await self.ua_node.call_method(self._ua_nodes.InitLock)
 
     async def break_lock(self) -> None:
-        """Occupy the lock, will fail when already locked by higher priority user."""
+        """Take over the lock from its current holder.
+
+        On success, we hold the lock; there is no need to wait for `locked_by_us`. The cache is updated
+        by the subscription and may show the previous owner for up to one publishing interval.
+
+        :raises UaError: If the server rejects the call, e.g. the holder has higher priority or the user is
+            not permitted to break locks.
+        """
         await self.ua_node.call_method(self._ua_nodes.BreakLock)
 
     async def exit_lock(self) -> None:
-        """Free the lock, will fail when we are not the locking user."""
+        """Release the lock.
+
+        On success, the lock is released, even if `locked` and `locked_by_us` still read ``True`` until the
+        subscription catches up.
+
+        :raises UaError: If the server rejects the call, e.g. we are not the locking user.
+        """
         await self.ua_node.call_method(self._ua_nodes.ExitLock)
 
     async def renew_lock(self) -> None:
-        """Renew the lock, will fail when we are not the locking user."""
+        """Reset the lock's inactivity timer.
+
+        On success, we still hold the lock and the timer is reset. `remaining_lock_time_ms` stays low until
+        the next notification, so another `renew_due` may fire meanwhile (throttled); renewing again is harmless.
+
+        :raises UaError: If the server rejects the call, e.g. we are not the locking user.
+        """
         await self.ua_node.call_method(self._ua_nodes.RenewLock)
 
     async def _ua_read_max_inactive_lock_time(self) -> None:
@@ -397,10 +457,11 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
             await self._check_renew_due()
 
     async def read_state(self, *, update_cache: bool = True) -> RemoteLockState:
-        """Read the current lock state from the server (bypasses the subscription cache).
+        """Read the current lock state from the server in a single request.
 
-        :param update_cache: Also apply the result to the cached properties and emit signals for changes,
-            so that ``locked_by_us`` etc. are consistent once this returns.
+        Bypasses the cache and returns a consistent snapshot.
+
+        :param update_cache: Also apply the snapshot to the cache, emitting signals for changes.
         :raises OpenSmiRuntimeError: If a node could not be read or returned no value.
         """
         data_values: list[ua.DataValue] = await ua_read_values(
