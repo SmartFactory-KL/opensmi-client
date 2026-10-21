@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -147,40 +147,49 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
         """Indicates whether the skill is suspendable."""
         return self._ua_nodes.suspend is not None
 
-    async def start(self, *, wait_for: SkillState | None = None) -> None:
-        """Call the start method on the remote skill. User is responsible for handling any errors."""
+    async def start(self, *, wait: bool = False) -> None:
+        """Start the skill. With ``wait``, block until it is running (or already completed).
+
+        :raises SkillHaltedError: The skill halted while waiting.
+        """
         halt_count = self._halt_count
         await call_method(self._ua_nodes.state_machine, self._ua_nodes.start)
-        if wait_for is not None:
-            await self._wait_for_state(target_state=wait_for, halt_count=halt_count)
+        if wait:
+            await self._wait_for_states(target_states=[SkillState.RUNNING, SkillState.COMPLETED], halt_count=halt_count)
 
-    async def reset(self, *, wait_for: SkillState | None = None) -> None:
-        """Call the reset method on the remote skill. User is responsible for handling any errors."""
+    async def reset(self, *, wait: bool = False) -> None:
+        """Reset the skill. With ``wait``, block until it is ready.
+
+        :raises SkillHaltedError: The skill halted while waiting.
+        """
         halt_count = self._halt_count
         await call_method(self._ua_nodes.state_machine, self._ua_nodes.reset)
-        if wait_for is not None:
-            await self._wait_for_state(target_state=wait_for, halt_count=halt_count)
+        if wait:
+            await self._wait_for_states(target_states=[SkillState.READY], halt_count=halt_count)
 
-    async def halt(self, *, wait_for: SkillState | None = None) -> None:
-        """Call the halt method on the remote skill. User is responsible for handling any errors."""
+    async def halt(self, *, wait: bool = False) -> None:
+        """Halt the skill. With ``wait``, block until it is halted."""
         halt_count = self._halt_count
         await call_method(self._ua_nodes.state_machine, self._ua_nodes.halt)
-        if wait_for is not None:
-            await self._wait_for_state(target_state=wait_for, halt_count=halt_count)
+        if wait:
+            await self._wait_for_states(target_states=[SkillState.HALTED], halt_count=halt_count)
 
-    async def suspend(self, *, wait_for: SkillState | None = None) -> None:
-        """Call the suspend method on the remote skill. User is responsible for handling any errors."""
+    async def suspend(self, *, wait: bool = False) -> None:
+        """Suspend the skill. With ``wait``, block until it is suspended.
+
+        :raises SkillHaltedError: The skill halted while waiting.
+        """
         if self._ua_nodes.suspend is not None:
             halt_count = self._halt_count
             await call_method(self._ua_nodes.state_machine, self._ua_nodes.suspend)
-            if wait_for is not None:
-                await self._wait_for_state(target_state=wait_for, halt_count=halt_count)
+            if wait:
+                await self._wait_for_states(target_states=[SkillState.SUSPENDED], halt_count=halt_count)
         else:
             msg = f"Skill '{self.name}' is not suspendable!"
             raise SkillNotSuspendableError(msg)
 
     async def wait_for_state(self, target_state: SkillState) -> None:
-        """Block until the skill reaches the given state.
+        """**Advanced**. Block until the skill reaches the given state.
 
         Returns immediately if the skill is already in that state. Use ``asyncio.timeout()`` to bound the wait.
 
@@ -190,19 +199,19 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
 
         :raises SkillHaltedError: The skill halted while waiting for any state other than ``HALTED``.
         """
-        await self._wait_for_state(target_state, halt_count=self._halt_count)
+        await self._wait_for_states([target_state], halt_count=self._halt_count)
 
-    async def _wait_for_state(self, target_state: SkillState, *, halt_count: int) -> None:
+    async def _wait_for_states(self, target_states: Collection[SkillState], *, halt_count: int) -> None:
         # halt_count is from before the OPC UA method call
-        expect_halt = target_state == SkillState.HALTED
+        expect_halt = SkillState.HALTED in target_states
 
         def _halted_meanwhile() -> bool:
             return not expect_halt and self._halt_count > halt_count
 
         async with self._state_condition:
-            await self._state_condition.wait_for(lambda: self._current_state == target_state or _halted_meanwhile())
+            await self._state_condition.wait_for(lambda: self._current_state in target_states or _halted_meanwhile())
             if _halted_meanwhile():
-                msg = f"Skill '{self.name}' halted while waiting for state '{target_state.name}'!"
+                msg = f"Skill '{self.name}' halted unexpectedly!"
                 raise SkillHaltedError(msg)
 
     async def _handle_state_change(self, val: str | LocalizedText) -> None:
