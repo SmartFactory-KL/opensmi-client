@@ -44,7 +44,7 @@ class RemoteVariableContainer(RemoteUaObject[_ParentType], Generic[_ParentType])
             var = RemoteVariable(name=name, ua_node=ua_node, server=self.server, parent=self)
             await var.init()
             await var.ua_read_type()
-            self._variables[name] = var
+            self._variables[var.name] = var
         except BaseException as err:
             err.add_note(f"Failed to initialize variable {name} @ {ua_node.nodeid.to_string()}")
             raise

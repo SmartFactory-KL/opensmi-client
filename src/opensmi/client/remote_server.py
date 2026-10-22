@@ -397,6 +397,10 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         """Always ``/``."""
         return PurePosixPath("/")
 
+    async def _init_machine(self, machine: RemoteMachine) -> None:
+        await machine.init()
+        self._machines[machine.name] = machine
+
     async def _browse_machines(self) -> None:
         """Iterate through all machines."""
         result: Mapping[Node, ua.QualifiedName] = {}
@@ -429,8 +433,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
                     server=self,  # pyright: ignore[reportArgumentType]
                     browse_rules=self.browse_rules,
                 )
-                tasks.append(machine.init())
-                self._machines[name] = machine
+                tasks.append(self._init_machine(machine))
         self.init_exceptions = await gather(tasks)
 
     @property

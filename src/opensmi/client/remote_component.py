@@ -52,6 +52,12 @@ class NotificationEvent:
     """Machine-readable error code. Might be empty"""
 
 
+async def _init_skill(skill: RemoteSkill, *, target_mapping: dict[str, RemoteSkill]) -> None:
+    await skill.init()
+    await skill.ua_read_type()
+    target_mapping[skill.name] = skill
+
+
 class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber, UaEventSubscriber):
     """The remote interface for a server-side `BaseMachineryItem`."""
 
@@ -141,23 +147,17 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
                     skill = RemoteSkill(
                         name=name, ua_node=child, server=self.server, parent=self, browse_rules=self.browse_rules
                     )
-                    tasks.append(skill.init())
-                    tasks.append(skill.ua_read_type())
-                    self.skill_set[name] = skill
+                    tasks.append(_init_skill(skill, target_mapping=self.skill_set))
                 case "FeasibilityCheck":
                     feasibility_check = RemoteSkill(
                         name=name, ua_node=child, server=self.server, parent=self, browse_rules=self.browse_rules
                     )
-                    tasks.append(feasibility_check.init())
-                    tasks.append(feasibility_check.ua_read_type())
-                    self.feasibility_check_set[name] = feasibility_check
+                    tasks.append(_init_skill(feasibility_check, target_mapping=self.feasibility_check_set))
                 case "PreconditionCheck":
                     precondition_check = RemoteSkill(
                         name=name, ua_node=child, server=self.server, parent=self, browse_rules=self.browse_rules
                     )
-                    tasks.append(precondition_check.init())
-                    tasks.append(precondition_check.ua_read_type())
-                    self.precondition_check_set[name] = precondition_check
+                    tasks.append(_init_skill(precondition_check, target_mapping=self.precondition_check_set))
                 case _:
                     self.logger.debug(
                         "Found unsupported node in skill node!", ua_node=str(child.nodeid), browse_name=browse_name
@@ -205,8 +205,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
                 ua_type=ua_type,
             )
             await component.init()
-
-            self.components[name] = component
+            self.components[component.name] = component
         except BaseException as err:
             err.add_note(f"Failed to initialize component {name} @ {ua_node.nodeid.to_string()}")
             raise
@@ -227,7 +226,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
             )
             await resource.init()
             await resource.ua_read_type()
-            self.resources[name] = resource
+            self.resources[resource.name] = resource
         except BaseException as err:
             err.add_note(f"Failed to initialize resource {name} @ {ua_node.nodeid.to_string()}")
             raise
@@ -272,7 +271,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
             )
             await method.init()
             await method.ua_read_type()
-            self.method_set[name] = method
+            self.method_set[method.name] = method
         except BaseException as err:
             err.add_note(f"Failed to initialize method {name} @ {ua_node.nodeid.to_string()}")
             raise
