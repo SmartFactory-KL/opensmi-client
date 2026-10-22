@@ -61,7 +61,7 @@ class RemoteServerStatus(Enum):
 class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
     """The remote interface for a server-side `Server`.
 
-    After connecting to a server for the first time, it's address space needs to be browsed. If
+    After connecting to a server for the first time, its address space needs to be browsed. If
     your application only requires certain parts of the address space, i.e. only components, you can
     skip unnecessary browsing by setting the ``browse_*`` options of the constructor accordingly. This
     will speed up the browsing phase of the connection.
@@ -158,7 +158,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         """Fired each time the remote server time updates. Can be used for checking if the connection is alive."""
 
         self.init_exceptions: list[Exception] = []
-        """EXPERIMENTAL! List of collected exceptions that where not raised during initialization."""
+        """EXPERIMENTAL! List of collected exceptions that were not raised during initialization."""
 
     @property
     def browse_rules(self) -> tuple[BrowseRule, ...]:
@@ -323,7 +323,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             # the overwrite_existing parameter does nothing
             RemoteServer.custom_type_definitions.update(await self._ua_client.load_data_type_definitions())
         except Exception as err:
-            self.logger.warning("Could not not load custom data type definitions!", reason=err)
+            self.logger.warning("Could not load custom data type definitions!", reason=err)
 
         # iterate through server namespace array to figure out correct namespace indexes
         self._namespace_map.clear()
@@ -337,7 +337,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
 
         if self.browse_rules:
             await self._set_status(RemoteServerStatus.BROWSING)
-            await self._browse_machines()  # Iterate through all modules (v1-v3) / machines (v4)
+            await self._browse_machines()  # Iterate through all machines
 
         await self._setup_subscriptions()
         self.logger.info("Monitoring items", no_of_items=self.subscription_manager.no_of_monitored_items)
@@ -407,7 +407,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
 
     @property
     def connected(self) -> bool:
-        """Whether we are currently connected to the remote module."""
+        """Whether we are currently connected to the remote machine."""
         return self.ua_client.uaclient.state == UaClientState.CONNECTED
 
     @property
@@ -441,10 +441,10 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
                 await self._write_ua_client_state(ua_client_state)
 
     async def __aenter__(self) -> Self:
-        """Enter the asynchronous context manager."""
+        """Enter the asynchronous context manager, connecting to the remote server."""
         await self.connect()
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
-        """Exit the asynchronous context manager and shut down the server."""
+        """Exit the asynchronous context manager, disconnecting from the remote server."""
         await self.disconnect()
