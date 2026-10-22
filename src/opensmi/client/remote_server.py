@@ -191,6 +191,9 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         if self._connect_task is not None:
             msg = "connect() is already in progress!"
             raise RuntimeError(msg)
+        if self._status != RemoteServerStatus.DISCONNECTED:
+            msg = f"Cannot connect while status is {self._status.name}; call disconnect() first."
+            raise RuntimeError(msg)
 
         self._disconnect_requested = False
         self._connect_task = asyncio.create_task(
@@ -201,10 +204,15 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         )
         try:
             await self._connect_task
-        except asyncio.CancelledError:
+        except BaseException as err:  # includes CancelledError
             if self._disconnect_requested:
-                msg = "connect() aborted by disconnect()"
-                raise ConnectionAbortedError(msg) from None
+                # disconnect() owns the cleanup in this case
+                if isinstance(err, asyncio.CancelledError):
+                    msg = "connect() aborted by disconnect()"
+                    raise ConnectionAbortedError(msg) from None
+                raise
+            # Failed or canceled by the caller (e.g. wait_for timeout): leave no residue.
+            await self._teardown()
             raise
         finally:
             self._connect_task = None
@@ -240,6 +248,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
                 self.logger.warning("Could not connect!", reason=str(err))
 
             attempt += 1
+            with contextlib.suppress(Exception):
+                await self._ua_client.disconnect()
             if max_retries is not None and attempt > max_retries:  # give up after optional max_retries argument
                 msg = f"Reached maximum number of retries ({max_retries}), giving up! Last error: {last_exc}"
                 raise ConnectionError(msg) from last_exc
@@ -254,12 +264,28 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             await asyncio.sleep(delay)
             delay = min(max_delay_seconds, delay * 2)
 
+    async def _teardown(self) -> None:
+        """Best-effort return to DISCONNECTED. Safe to call repeatedly."""
+        try:
+            await self._cancel_state_update_task()
+            try:
+                await self.subscription_manager.shutdown()
+            except Exception:
+                self.logger.debug(
+                    "Ignoring exception during teardown", step="subscription_manager.shutdown()", exc_info=True
+                )
+            try:
+                await self._ua_client.disconnect()
+            except Exception:
+                self.logger.debug("Ignoring exception during teardown", step="ua_client.disconnect()", exc_info=True)
+        finally:
+            await self._set_status(RemoteServerStatus.DISCONNECTED)
+
     async def disconnect(self) -> None:
         """Disconnect from the remote server."""
         self.logger.info("Disconnecting...")
         await self._cancel_state_update_task()
         await self._set_status(RemoteServerStatus.DISCONNECTING)
-        await self.subscription_manager.shutdown()
 
         aborted = False
         if self._connect_task is not None and not self._connect_task.done():
@@ -268,6 +294,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             self._connect_task.cancel()
             await asyncio.wait((self._connect_task,))
         try:
+            await self.subscription_manager.shutdown()
             await self._ua_client.disconnect()
         except Exception:
             if not aborted:
@@ -277,13 +304,18 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             await self._set_status(RemoteServerStatus.DISCONNECTED)
 
     async def _cancel_state_update_task(self) -> None:
-        if self._state_update_task is None:
+        task = self._state_update_task
+        self._state_update_task = None
+        if task is None:
             return
         self.logger.debug("Canceling state update task...")
-        self._state_update_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await self._state_update_task
-        self._state_update_task = None
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            self.logger.warning("State update task had already failed", exc_info=True)
 
     async def _set_security(self) -> None:
         if self._security_policy == SecurityPolicyType.NoSecurity:
@@ -312,6 +344,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         await self._ua_client.set_security(policy=policy, certificate=cert_bytes, private_key=key_bytes, mode=mode)
 
     async def _connect(self) -> None:
+        self.init_exceptions.clear()
         self._suppress_connected = True
         await self._set_security()
         await self._write_ua_client_state(self.ua_client.uaclient.state)
