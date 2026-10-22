@@ -285,7 +285,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             await self._state_update_task
         self._state_update_task = None
 
-    async def _set_security(self):
+    async def _set_security(self) -> None:
         if self._security_policy == SecurityPolicyType.NoSecurity:
             return  # Default, we don't need to anything
 
@@ -307,8 +307,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         )
         cert_bytes = cert.public_bytes(serialization.Encoding.DER)
 
-        policy, mode, _ = SECURITY_POLICY_TYPE_MAP[self._security_policy]
-        self.logger.info(f"Setting security to {policy=}, {mode=}")
+        policy, mode, security_level = SECURITY_POLICY_TYPE_MAP[self._security_policy]
+        self.logger.info("Setting security...", policy=policy.URI, mode=mode, security_level=security_level)
         await self._ua_client.set_security(policy=policy, certificate=cert_bytes, private_key=key_bytes, mode=mode)
 
     async def _connect(self) -> None:
