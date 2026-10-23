@@ -89,6 +89,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         reconnect_request_timeout: float = 60.0,
         security_policy: SecurityPolicyType = SecurityPolicyType.NoSecurity,
         browse_rules: Iterable[BrowseRule] | None = None,
+        ua_publishing_interval_ms: int = 100,
     ) -> None:
         """Create a new RemoteServer. Does not connect, call `connect` (or use ``async with``) for that.
 
@@ -105,6 +106,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         :param security_policy: OPC UA security policy used for the connection. Default: No security policy.
         :param browse_rules: The browse rules for automatic browsing. Browse everything by default (``None``),
             an empty iterable means browse nothing.
+        :param ua_publishing_interval_ms: Requested publishing interval, in milliseconds, for internal OPC UA
+            subscriptions. May be revised by the server.
         """
         super().__init__()
         self._ua_client = Client(
@@ -143,7 +146,9 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         self._disconnect_requested = False
         self._connect_task: asyncio.Task | None = None
 
-        self.subscription_manager = SubscriptionManager(ua_client=self._ua_client)
+        self.subscription_manager = SubscriptionManager(
+            ua_client=self._ua_client, publishing_interval_ms=ua_publishing_interval_ms
+        )
 
         self._machines: dict[str, RemoteMachine] = {}
 
