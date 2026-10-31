@@ -7,6 +7,7 @@
 from importlib import metadata
 
 from .auto_lock import AutoLock as AutoLock
+from .errors import UnknownStateError as UnknownStateError
 from .remote_component import BaseRemoteComponent as BaseRemoteComponent
 from .remote_component import NotificationEvent as NotificationEvent
 from .remote_component import RemoteComponent as RemoteComponent

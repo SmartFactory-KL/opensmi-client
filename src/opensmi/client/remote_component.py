@@ -15,7 +15,7 @@ from asyncua import ua
 from asyncua.common.node import Node
 from asyncua.common.subscription import DataChangeNotif
 from asyncua.ua.uaerrors import BadServiceUnsupported
-from opensmi.core import Signal
+from opensmi.core import MachineryItemState, Signal
 from opensmi.core.protocols import UaEvent
 from opensmi.core.subscription_manager import UaDataChangeSubscriber, UaEventSubscriber
 from opensmi.core.ua_node_util import get_child_without_ns, get_children_browse_names, get_type_definition
@@ -24,6 +24,7 @@ from typing_extensions import deprecated, override
 from opensmi.client.browse import BrowseFeature, BrowseRule, evaluate_browse_features
 from opensmi.client.common import gather
 from opensmi.client.dto import RemoteComponentDTO
+from opensmi.client.errors import UnknownStateError
 from opensmi.client.remote_method import RemoteMethod
 from opensmi.client.remote_skill import RemoteSkill
 from opensmi.client.remote_ua_object import RemoteUaObject
@@ -50,6 +51,31 @@ class NotificationEvent:
     """Severity level of the message: 0 - 1000."""
     error_code: str
     """Machine-readable error code. Might be empty"""
+
+
+_ITEM_STATES: dict[str, MachineryItemState] = {s.value.lower(): s for s in MachineryItemState}
+
+
+def _parse_item_state(val: str | ua.LocalizedText | None) -> MachineryItemState | None:
+    """Parse an OPC UA ``CurrentState`` value into a `MachineryItemState`.
+
+    Ignores case, spaces and underscores (e.g. ``Not Executing`` or ``NOT_EXECUTING``).
+
+    :return: ``None`` for empty values.
+    :raise UnknownStateError: for non-empty values not matching any `MachineryItemState`.
+    """
+    try:
+        text = val.Text  # type: ignore[union-attr]
+    except AttributeError:
+        # some servers ignore the node-set datatype specification and use normal strings instead...
+        text = val
+    if not text:
+        return None
+    try:
+        return _ITEM_STATES[str(text).replace(" ", "").replace("_", "").lower()]
+    except KeyError:
+        msg = f"Unknown machinery item state: {text!r}"
+        raise UnknownStateError(msg) from None
 
 
 async def _init_skill(skill: RemoteSkill, *, target_mapping: dict[str, RemoteSkill]) -> None:
@@ -94,7 +120,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         self.method_set: dict[str, RemoteMethod] = {}
         self.resources: dict[str, RemoteResource] = {}
 
-        self._current_state: str = "Unknown"
+        self._current_state: MachineryItemState | None = None
         self._ua_current_state: Node | None = None
 
         self._lock: RemoteLock | None = None
@@ -104,22 +130,29 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         self.attributes = Attributes(parent=self, server=server)
         self.parameter_set = ParameterSet(parent=self, server=server)
 
-        self.status_changed = Signal[BaseRemoteComponent, str]()
+        self.status_changed = Signal[BaseRemoteComponent, MachineryItemState]()
         self.notification_received = Signal[BaseRemoteComponent, NotificationEvent]()
 
     @property
-    def current_state(self) -> str:
-        """(Cached) Current state of the remote component (may not be up-to-date due to subscription delay)."""
+    def current_state(self) -> MachineryItemState | None:
+        """(Cached) Current state of the remote component (may not be up-to-date due to subscription delay).
+
+        Is ``None`` when the component has no OPC UA ``CurrentState`` node (e.g. resources), or the server has not
+        reported a state yet. Empty or unknown state values are ignored, keeping the last valid state.
+        """
         return self._current_state
 
-    async def read_current_state(self) -> str:
+    async def read_current_state(self) -> MachineryItemState | None:
         """Read the current state of the remote component.
 
-        Will be ``Unknown`` when there is no OPC UA current state node.
+        Is ``None`` when the component has no OPC UA ``CurrentState`` node (e.g. resources), or the server reports an
+        empty state (yet).
+
+        :raise UnknownStateError: if the server reports a state not matching any `MachineryItemState`.
         """
-        if self._ua_current_state is not None:
-            return await self._ua_current_state.read_value()
-        return "Unknown"
+        if self._ua_current_state is None:
+            return None
+        return _parse_item_state(await self._ua_current_state.read_value())
 
     @property
     def name(self) -> str:
@@ -395,11 +428,14 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
     async def ua_on_data_change(self, node: Node, val: Any, data: DataChangeNotif) -> None:
         # we only subscribed to one node
         try:
-            self._current_state = val.Text
-        except AttributeError:
-            # some servers use normal strings instead
-            self._current_state = val if val is not None else ""
+            new_state = _parse_item_state(val)
+        except UnknownStateError:
+            self.logger.warning("Received unknown machinery item state, ignoring!", state=val)
+            return
+        if new_state is None:
+            return  # empty value: keep the last valid state
 
+        self._current_state = new_state
         await self.status_changed.send(self, self._current_state)
 
     @deprecated("Please use parameter_set.read_all() instead.")
@@ -434,7 +470,7 @@ class RemoteComponent(BaseRemoteComponent):
             ua_node_id=self.ua_node.nodeid.to_string(),
             ua_type=self.ua_type,
             #
-            current_state=self.current_state,
+            current_state=self.current_state.value if self.current_state is not None else "",
             lock=self.lock.dto() if self.lock is not None else None,
             #
             attributes=self.attributes.dto(),

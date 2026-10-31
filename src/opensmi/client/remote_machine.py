@@ -62,7 +62,7 @@ class RemoteMachine(BaseRemoteComponent):
             ua_node_id=self.ua_node.nodeid.to_string(),
             ua_type=self.ua_type,
             #
-            current_state=self.current_state,
+            current_state=self.current_state.value if self.current_state is not None else "",
             lock=self.lock.dto() if self.lock is not None else None,
             #
             attributes=self.attributes.dto(),

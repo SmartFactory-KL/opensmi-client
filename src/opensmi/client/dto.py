@@ -119,6 +119,7 @@ class RemoteComponentDTO(RemoteUaObjectDTO):
     """Data transfer object for a `RemoteComponent`."""
 
     current_state: str
+    """`MachineryItemState` value, e.g. ``NotExecuting``. Is empty when there is no current state (yet)."""
     lock: RemoteLockDTO | None
 
     attributes: list[RemoteVariableDTO]
