@@ -14,7 +14,6 @@ from opensmi.core.subscription_manager import UaDataChangeSubscriber
 from opensmi.core.ua_node_util import get_children_browse_names
 from typing_extensions import override
 
-from opensmi.client.dto import RemoteUserDTO
 from opensmi.client.remote_ua_object import RemoteUaObject
 
 if TYPE_CHECKING:
@@ -76,19 +75,6 @@ class RemoteUser(RemoteUaObject["RemoteMachine"], UaDataChangeSubscriber):
                 case "IsPresent":
                     self.data.is_present = await child.read_value()
                     await self.server.subscription_manager.subscribe_data_change(self, child)
-
-    def dto(self) -> RemoteUserDTO:
-        """Return the data transfer object."""
-        return RemoteUserDTO(
-            name=self.data.name,
-            path=self.path,
-            ua_node_id=self.ua_node.nodeid.to_string(),
-            ua_type=self.ua_type,
-            allow_multiple=self.data.allow_multiple,
-            current_access_level=int(self.data.user_level),
-            max_access_level=self.data.max_access_level,
-            is_present=self.data.is_present,
-        )
 
     @override
     def __str__(self) -> str:

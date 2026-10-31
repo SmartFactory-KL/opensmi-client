@@ -33,8 +33,14 @@ async def main() -> None:
         "opc.tcp://localhost:4843/", username="visitor", password="visitor", browse_rules=browse_rules
     ) as server:
         for machine in server.machines.values():
-            dto = machine.dto()
-            pprint(dto)
+            pprint(
+                {
+                    "machine": machine.name,
+                    "monitoring": [variable.name for variable in machine.monitoring],
+                    "components": list(machine.components),
+                    "skills": list(machine.skill_set),
+                }
+            )
 
         pprint(browse_rules)
 

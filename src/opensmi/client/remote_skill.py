@@ -23,7 +23,6 @@ from opensmi.core.ua_node_util import get_children_browse_names, get_type_defini
 from typing_extensions import override
 
 from opensmi.client.browse import BrowseRule
-from opensmi.client.dto import RemoteSkillDTO
 from opensmi.client.remote_callable import RemoteCallable
 
 if TYPE_CHECKING:
@@ -76,24 +75,6 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
         self._state_condition = asyncio.Condition()
         self._halt_count = 0  # number of times the skill entered HALTED
         self.state_changed = Signal[RemoteSkill, SkillState]()
-
-    def dto(self) -> RemoteSkillDTO:
-        """Return the data transfer object."""
-        return RemoteSkillDTO(
-            name=self.name,
-            path=self.path,
-            ua_node_id=self.ua_node.nodeid.to_string(),
-            ua_type=self.ua_type,
-            min_access_level=int(self.min_access_level) if self.min_access_level is not None else None,
-            parameter_set=self.parameter_set.dto(),
-            monitoring=self.monitoring.dto(),
-            final_result_data=self.final_result_data.dto(),
-            ua_depends_on_node_ids=[node_id.to_string() for node_id in self._depends_on],
-            ua_dependency_of_node_ids=[node_id.to_string() for node_id in self._dependency_of],
-            current_state=self.current_state.name,
-            is_suspendable=self.suspendable,
-            is_finite=self.is_finite,
-        )
 
     async def _browse_state_machine(self, ua_node: Node) -> None:
         ua_current_state: Node | None = None

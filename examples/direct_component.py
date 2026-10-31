@@ -30,7 +30,14 @@ async def main() -> None:
             browse_rules=(DEFAULT_BROWSE_RULE,),  # browse everything, can be specified as usual
         ).init()
 
-        pprint(comp.dto())
+        pprint(
+            {
+                "component": comp.name,
+                "state": comp.current_state,
+                "parameters": [variable.name for variable in comp.parameter_set],
+                "skills": list(comp.skill_set),
+            }
+        )
 
 
 if __name__ == "__main__":

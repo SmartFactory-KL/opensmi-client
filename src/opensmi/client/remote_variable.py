@@ -28,7 +28,6 @@ from opensmi.core.subscription_manager import UaDataChangeSubscriber
 from opensmi.core.ua_node_util import get_properties, write_value
 from typing_extensions import override
 
-from opensmi.client.dto import RangeDTO, RemoteVariableDTO
 from opensmi.client.remote_ua_object import RemoteUaObject
 
 if TYPE_CHECKING:
@@ -287,23 +286,6 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
     def ua_value_rank(self) -> int:
         """Internal OPC UA value rank (-1 for Scalar, 0 for 1 or more, >=1 exact dimension)."""
         return self._ua_value_rank
-
-    def dto(self) -> RemoteVariableDTO:
-        """Return the data transfer object."""
-        return RemoteVariableDTO(
-            name=self.name,
-            path=self.path,
-            ua_node_id=self.ua_node.nodeid.to_string(),
-            ua_type=self.ua_type,
-            value=self.value,
-            timestamp=self.timestamp,
-            is_writable=self.is_writable,
-            valid_values=self.valid_values,
-            unit=self.unit.DisplayName.Text if self.unit else None,
-            range=RangeDTO(low=self.range.Low, high=self.range.High) if self.range else None,
-            ua_data_type=self.ua_data_type,
-            ua_value_rank=self.ua_value_rank,
-        )
 
     async def read_history(
         self,

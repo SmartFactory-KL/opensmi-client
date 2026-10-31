@@ -17,7 +17,6 @@ from typing_extensions import override
 
 from opensmi.client.browse import BrowseFeature, BrowseRule
 from opensmi.client.common import gather
-from opensmi.client.dto import RemoteMachineDTO
 from opensmi.client.remote_component import BaseRemoteComponent
 from opensmi.client.remote_user import RemoteUser
 
@@ -53,30 +52,6 @@ class RemoteMachine(BaseRemoteComponent):
         """Return the remote lock instance. Is mandatory for machines."""
         assert self._lock is not None
         return self._lock
-
-    def dto(self) -> RemoteMachineDTO:
-        """Return the data transfer object."""
-        return RemoteMachineDTO(
-            name=self.name,
-            path=self.path,
-            ua_node_id=self.ua_node.nodeid.to_string(),
-            ua_type=self.ua_type,
-            #
-            current_state=self.current_state.value if self.current_state is not None else "",
-            lock=self.lock.dto() if self.lock is not None else None,
-            #
-            attributes=self.attributes.dto(),
-            identification=self.identification.dto(),
-            monitoring=self.monitoring.dto(),
-            parameter_set=self.parameter_set.dto(),
-            #
-            skill_set=[s.dto() for s in self.skill_set.values()],
-            method_set=[m.dto() for m in self.method_set.values()],
-            components=[c.dto() for c in self.components.values()],
-            resources=[r.dto() for r in self.resources.values()],
-            # machine specific:
-            users=[u.dto() for u in self._users],
-        )
 
     @property
     def users(self) -> list[RemoteUser]:

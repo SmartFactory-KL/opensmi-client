@@ -21,7 +21,6 @@ from opensmi.core.ua_node_util import get_children_browse_names
 from typing_extensions import override
 
 from opensmi.client.common import gather, ua_read_values, ua_unwrap
-from opensmi.client.dto import RemoteLockDTO
 from opensmi.client.remote_server import RemoteServer
 from opensmi.client.remote_ua_object import RemoteUaObject
 
@@ -131,23 +130,6 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
         """Callback when a lock user changed. Payload is the new user name."""
         self.renew_due = Signal[RemoteLock, float]()
         """Callback when a lock renew is due. Payload contains the remaining lock time in milliseconds."""
-
-    def dto(self) -> RemoteLockDTO | None:
-        """Return the data transfer object."""
-        if not self.is_initialized:
-            return None
-        return RemoteLockDTO(
-            name=self.name,
-            path=self.path,
-            ua_node_id=self.ua_node.nodeid.to_string(),
-            ua_type=self.ua_type,
-            is_locked=self._locked,
-            locking_user=self.locking_user,
-            locking_client=self.locking_client,
-            locked_since=self.locked_since,
-            remaining_lock_time_ms=self.remaining_lock_time_ms,
-            max_inactive_lock_time_ms=self.max_inactive_lock_time_ms,
-        )
 
     @property
     def locked(self) -> bool:

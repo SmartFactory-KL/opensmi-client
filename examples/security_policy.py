@@ -23,7 +23,7 @@ async def main() -> None:
         security_policy=SecurityPolicyType.Aes256Sha256RsaPss_SignAndEncrypt,
     ) as server:
         for machine in server.machines.values():
-            pprint(machine.dto())
+            pprint({"machine": machine.name, "state": machine.current_state})
 
 
 if __name__ == "__main__":

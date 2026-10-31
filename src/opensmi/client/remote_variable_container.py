@@ -13,7 +13,6 @@ from opensmi.core.ua_node_util import get_children_browse_names
 from typing_extensions import override
 
 from opensmi.client.common import gather
-from opensmi.client.dto import RemoteVariableDTO
 from opensmi.client.remote_ua_object import RemoteUaObject
 from opensmi.client.remote_variable import RemoteVariable
 
@@ -71,16 +70,6 @@ class RemoteVariableContainer(RemoteUaObject[_ParentType], Generic[_ParentType])
         """Write all given values to the corresponding variables."""
         for name, value in values.items():
             await self[name].write_value(value)
-
-    def dto(self) -> list[RemoteVariableDTO]:
-        """Return the data transfer object."""
-        if not self.is_initialized:
-            return []
-        return [var.dto() for var in self]
-
-    #
-    # Pythonic container interface
-    #
 
     def __getitem__(self, name: str) -> RemoteVariable:
         """Get a `RemoteVariable` by the given ``name``.
