@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from asyncua import ua
 from asyncua.common.node import Node
 from asyncua.common.subscription import DataChangeNotif
+from asyncua.ua.status_codes import StatusCodes
 from asyncua.ua.uaerrors import BadServiceUnsupported
 from opensmi.core import MachineryItemState, Signal
 from opensmi.core.protocols import UaEvent
@@ -33,6 +34,7 @@ from opensmi.client.remote_variable_container import (
     Monitoring,
     ParameterSet,
 )
+from opensmi.client.sample import Quality, Sample
 
 if TYPE_CHECKING:
     from opensmi.client.remote_lock import RemoteLock
@@ -119,7 +121,9 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         self.method_set: dict[str, RemoteMethod] = {}
         self.resources: dict[str, RemoteResource] = {}
 
-        self._current_state: MachineryItemState | None = None
+        self._current_state = Sample[MachineryItemState](
+            status=ua.StatusCode(ua.UInt32(StatusCodes.BadWaitingForInitialData))
+        )
         self._ua_current_state: Node | None = None
 
         self._lock: RemoteLock | None = None
@@ -129,16 +133,29 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         self.attributes = Attributes(parent=self, server=server)
         self.parameter_set = ParameterSet(parent=self, server=server)
 
-        self.status_changed = Signal[BaseRemoteComponent, MachineryItemState]()
+        self.status_changed = Signal[BaseRemoteComponent, Sample[MachineryItemState]]()
+        """Callback when the current state or its status changed."""
         self.notification_received = Signal[BaseRemoteComponent, NotificationEvent]()
 
     @property
     def current_state(self) -> MachineryItemState | None:
         """(Cached) Current state of the remote component (may not be up-to-date due to subscription delay).
 
-        Is ``None`` when the component has no OPC UA ``CurrentState`` node (e.g. resources), or the server has not
-        reported a state yet. Empty or unknown state values are ignored, keeping the last valid state.
+        Is ``None`` when the component has no OPC UA ``CurrentState`` node (e.g. resources), the server has not
+        reported a state yet, or reports a bad status (see `current_state_sample`). Empty or unknown state values are
+        ignored, keeping the last valid state.
         """
+        return self._current_state.value
+
+    @property
+    def current_state_sample(self) -> Sample[MachineryItemState] | None:
+        """(Cached) Current state with its status and timestamps.
+
+        Is ``None`` when the component has no OPC UA ``CurrentState`` node (e.g. resources). Has the status
+        ``BadWaitingForInitialData`` until the server reported a state.
+        """
+        if self._ua_current_state is None:
+            return None
         return self._current_state
 
     async def read_current_state(self) -> MachineryItemState | None:
@@ -427,15 +444,20 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
     async def ua_on_data_change(self, node: Node, val: Any, data: DataChangeNotif) -> None:
         # we only subscribed to one node
         try:
-            new_state = _parse_item_state(val)
+            new_sample = Sample.from_data_value(
+                data.monitored_item.Value, lambda variant: _parse_item_state(variant.Value)
+            )
         except UnknownStateError:
             self.logger.warning("Received unknown machinery item state, ignoring!", state=val)
             return
-        if new_state is None:
+        if new_sample.value is None and new_sample.quality is not Quality.BAD:
             return  # empty value: keep the last valid state
 
-        self._current_state = new_state
-        await self.status_changed.send(self, self._current_state)
+        old_sample = self._current_state
+        self._current_state = new_sample
+        if new_sample.value == old_sample.value and new_sample.status == old_sample.status:
+            return  # e.g. only a new timestamp
+        await self.status_changed.send(self, new_sample)
 
     @deprecated("Please use parameter_set.read_all() instead.")
     async def read_parameters(self) -> Mapping[str, Any]:

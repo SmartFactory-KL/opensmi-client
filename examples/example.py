@@ -11,11 +11,11 @@ import asyncio
 
 from opensmi.core import SkillState
 
-from opensmi.client import RemoteServer, RemoteSkill
+from opensmi.client import RemoteServer, RemoteSkill, Sample
 
 
-async def skill_state_update(skill: RemoteSkill, state: SkillState) -> None:
-    print(f"Skill `{skill.name}` now in state `{state.name}`")
+async def skill_state_update(skill: RemoteSkill, state: Sample[SkillState]) -> None:
+    print(f"Skill `{skill.name}` now in state `{skill.current_state.name}` ({state.quality.name})")
 
 
 async def main():

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
@@ -16,6 +16,7 @@ from asyncua.common.methods import call_method
 from asyncua.common.node import Node
 from asyncua.common.subscription import DataChangeNotif
 from asyncua.ua import LocalizedText
+from asyncua.ua.status_codes import StatusCodes
 from opensmi.core import Signal, SkillState
 from opensmi.core.errors import SkillHaltedError, SkillNotSuspendableError
 from opensmi.core.subscription_manager import UaDataChangeSubscriber
@@ -24,6 +25,7 @@ from typing_extensions import override
 
 from opensmi.client.browse import BrowseRule
 from opensmi.client.remote_callable import RemoteCallable
+from opensmi.client.sample import Sample
 
 if TYPE_CHECKING:
     from opensmi.client.remote_component import BaseRemoteComponent
@@ -71,10 +73,13 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
         """Create a new instance. Must be asynchronously initialized with ``init()`` before use."""
         super().__init__(name=name, ua_node=ua_node, server=server, parent=parent, browse_rules=browse_rules)
 
-        self._current_state = SkillState.HALTED
+        self._current_state = Sample(
+            value=SkillState.HALTED, status=ua.StatusCode(ua.UInt32(StatusCodes.BadWaitingForInitialData))
+        )
         self._state_condition = asyncio.Condition()
         self._halt_count = 0  # number of times the skill entered HALTED
-        self.state_changed = Signal[RemoteSkill, SkillState]()
+        self.state_changed = Signal[RemoteSkill, Sample[SkillState]]()
+        """Callback when the current state or its status changed."""
 
     async def _browse_state_machine(self, ua_node: Node) -> None:
         ua_current_state: Node | None = None
@@ -190,37 +195,54 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
             return not expect_halt and self._halt_count > halt_count
 
         async with self._state_condition:
-            await self._state_condition.wait_for(lambda: self._current_state in target_states or _halted_meanwhile())
+            await self._state_condition.wait_for(lambda: self.current_state in target_states or _halted_meanwhile())
             if _halted_meanwhile():
                 msg = f"Skill '{self.name}' halted unexpectedly!"
                 raise SkillHaltedError(msg)
 
-    async def _handle_state_change(self, val: str | LocalizedText) -> None:
+    async def _handle_state_change(self, data_value: ua.DataValue) -> None:
         try:
-            new_state = _parse_state(val)
+            new_sample = Sample.from_data_value(data_value, lambda variant: _parse_state(variant.Value))
         except KeyError:
-            self.logger.warning("Received unknown state value, ignoring!", state=val)
+            self.logger.warning("Received unknown state value, ignoring!", state=data_value.Value)
             return
+        if new_sample.value is None:
+            new_sample = replace(new_sample, value=SkillState.HALTED)  # no value, e.g. bad status: assume the worst
 
         async with self._state_condition:
-            if new_state == self._current_state:
-                return
+            old_sample = self._current_state
+            self._current_state = new_sample
+            if new_sample.value == old_sample.value and new_sample.status == old_sample.status:
+                return  # e.g. only a new timestamp
 
-            self._current_state = new_state
-            if new_state == SkillState.HALTED:
-                self._halt_count += 1
-            self._state_condition.notify_all()
+            if new_sample.value != old_sample.value:
+                if new_sample.value == SkillState.HALTED:
+                    self._halt_count += 1
+                self._state_condition.notify_all()
 
-        await self.state_changed.send(self, self._current_state)
+        await self.state_changed.send(self, new_sample)
 
     @override
     async def ua_on_data_change(self, node: Node, val: Any, data: DataChangeNotif) -> None:  # type: ignore
         """Handle current state data change notifications from OPC UA."""
-        await self._handle_state_change(val)  # we only subscribed to exactly one node, the current state
+        await self._handle_state_change(data.monitored_item.Value)  # only subscribed to the current state
 
     @property
     def current_state(self) -> SkillState:
-        """Cached current state of the remote skill."""
+        """Cached current state of the remote skill.
+
+        Is ``HALTED`` (the safest assumption) until the server reported a state, and while it reports no value, e.g.
+        with a bad status (see `current_state_sample`).
+        """
+        state = self._current_state.value
+        return state if state is not None else SkillState.HALTED
+
+    @property
+    def current_state_sample(self) -> Sample[SkillState]:
+        """Cached current state with its status and timestamps.
+
+        Has the status ``BadWaitingForInitialData`` until the server reported a state.
+        """
         return self._current_state
 
     async def read_current_state(self) -> SkillState:
