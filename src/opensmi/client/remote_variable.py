@@ -96,7 +96,7 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         self._ua_value: ua.Variant = ua.Variant()
         self._timestamp: datetime | None = None
         self._ua_data_type: str = "UNKNOWN"
-        self._ua_value_rank: int = 0
+        self._ua_value_rank: int = -1  # scalar, OPC UA default
         self.unit: ua.EUInformation | None = None
         """ Unit of this variable. """
         self.range: ua.Range | None = None
@@ -113,7 +113,7 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         (
             data_type_data_value,
             value_data_value,
-            self._ua_value_rank_value,
+            value_rank_data_value,
             raw_user_access_level,
         ) = await self.ua_node.read_attributes(
             attrs=[
@@ -123,6 +123,12 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
                 ua.attribute_ids.AttributeIds.UserAccessLevel,
             ]
         )
+
+        rank = value_rank_data_value.Value.Value if value_rank_data_value.Value is not None else None
+        if isinstance(rank, int):
+            self._ua_value_rank = rank
+        else:
+            self.logger.warning("Could not read ValueRank, assuming scalar", status=value_rank_data_value.StatusCode)
 
         try:
             user_access_level: set[ua.AccessLevel] = ua.AccessLevel.parse_bitfield(raw_user_access_level.Value.Value)  # pyright: ignore[reportOptionalMemberAccess]
