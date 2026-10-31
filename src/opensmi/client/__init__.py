@@ -20,5 +20,7 @@ from .remote_server import RemoteServerStatus as RemoteServerStatus
 from .remote_skill import RemoteSkill as RemoteSkill
 from .remote_user import RemoteUser as RemoteUser
 from .remote_variable import RemoteVariable as RemoteVariable
+from .sample import Quality as Quality
+from .sample import Sample as Sample
 
 __version__ = metadata.version("OpenSMI-Client")

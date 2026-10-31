@@ -4,14 +4,12 @@
 
 import asyncio
 
-from asyncua import ua
-
-from opensmi.client import RemoteServer, RemoteVariable
+from opensmi.client import RemoteServer, RemoteVariable, Sample
 
 
 async def main():
-    async def on_value_changed(var: RemoteVariable, value: ua.Variant) -> None:
-        print(f"new value: {var.path} = {value.Value}")
+    async def on_value_changed(var: RemoteVariable, sample: Sample) -> None:
+        print(f"new value: {var.path} = {sample.value} ({sample.quality.name} at {sample.timestamp})")
 
     # remember: do not commit the actual password to version control...
     async with RemoteServer("opc.tcp://localhost:4843/", username="visitor", password="visitor") as server:

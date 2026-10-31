@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from datetime import datetime
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, cast
@@ -22,6 +21,7 @@ from asyncua.ua import (
     UaStatusCodeError,
     Variant,
 )
+from asyncua.ua.status_codes import StatusCodes
 from asyncua.ua.uaerrors import BadOutOfRange, BadUserAccessDenied
 from opensmi.core import Signal
 from opensmi.core.subscription_manager import UaDataChangeSubscriber
@@ -29,6 +29,7 @@ from opensmi.core.ua_node_util import get_properties, write_value
 from typing_extensions import override
 
 from opensmi.client.remote_ua_object import RemoteUaObject
+from opensmi.client.sample import Sample
 
 if TYPE_CHECKING:
     from opensmi.client.remote_server import RemoteServer
@@ -66,14 +67,6 @@ _LOGGER = structlog.getLogger("open_smi.RemoteVariable")
 #     return ua_value_to_simple(value)
 
 
-@dataclasses.dataclass
-class TimestampedValue:
-    """A single value of `RemoteVariable` combined with the timestamp."""
-
-    value: Any
-    timestamp: datetime | None
-
-
 class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubscriber):
     """The remote interface for a server-side `UaVariable`."""
 
@@ -92,8 +85,7 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
 
         self._valid_values: dict[int, str] | dict[str, str] = {}
         self._is_writable: bool = False
-        self._ua_value: ua.Variant = ua.Variant()
-        self._timestamp: datetime | None = None
+        self._sample: Sample[Any] = Sample(status=ua.StatusCode(ua.UInt32(StatusCodes.BadWaitingForInitialData)))
         self._ua_data_type: str = "UNKNOWN"
         self._ua_value_rank: int = -1  # scalar, OPC UA default
         self.unit: ua.EUInformation | None = None
@@ -102,7 +94,8 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         """ Range of this variable. """
         self.children: dict[str, RemoteVariable] = {}
 
-        self.value_changed = Signal[RemoteVariable, ua.Variant]()
+        self.value_changed = Signal[RemoteVariable, Sample[Any]]()
+        """Callback when the value or its status changed."""
 
     @override
     async def _init(self) -> None:
@@ -210,19 +203,34 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
             return value.Value
 
     @property
+    def sample(self) -> Sample[Any]:
+        """Cached sample of this variable: value, status and timestamps.
+
+        Has the status ``BadWaitingForInitialData`` until the first value was read or received.
+        """
+        return self._sample
+
+    @property
     def value(self) -> Any:
         """Cached Value of this variable."""
-        return self._process_value(self._ua_value)
+        return self._sample.value
 
     @property
     def raw_value(self) -> Variant:
         """Return the raw value as an OPC UA Variant."""
-        return self._ua_value
+        return self._sample.variant if self._sample.variant is not None else ua.Variant()
 
     @property
     def is_value_node_id(self) -> bool:
         """Return ``True`` if the value of this RemoteVariable is a not null Node ID."""
-        return isinstance(self._ua_value.Value, NodeId) and not self._ua_value.Value.is_null()
+        return isinstance(self.raw_value.Value, NodeId) and not self.raw_value.Value.is_null()
+
+    async def read_sample(self, *, update_cache: bool = False) -> Sample[Any]:
+        """Read the actual sample from the remote server, not the cached local one."""
+        data_value = await self.ua_node.read_data_value(raise_on_bad_status=False)
+        if update_cache:
+            await self.update_from_data_value(data_value)
+        return Sample.from_data_value(data_value, self._process_value)
 
     async def read_value(self, *, update_cache: bool = False) -> Any:
         """Read the actual value from the remote server, not the cached local one."""
@@ -244,7 +252,7 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         last part of the string identifier of the node.
         """
         if self.is_value_node_id:
-            target_node = self.server.ua_client.get_node(self._ua_value.Value)
+            target_node = self.server.ua_client.get_node(self.raw_value.Value)
             try:
                 display_name = await target_node.read_display_name()
                 return display_name.Text
@@ -274,8 +282,8 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
 
     @property
     def timestamp(self) -> datetime | None:
-        """Timestamp of last value change."""
-        return self._timestamp
+        """Timestamp of the cached sample: source timestamp, falling back to the server timestamp."""
+        return self._sample.timestamp
 
     @property
     def ua_data_type(self) -> str:
@@ -293,8 +301,8 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         end_time: datetime | None = None,
         num_values: int = 0,
         return_bounds: bool = True,
-    ) -> list[TimestampedValue]:
-        """Provide requested (default=all) historic values of this variable including their timestamps of the server.
+    ) -> list[Sample[Any]]:
+        """Provide requested (default=all) historic samples of this variable.
 
         :param start_time: Start timestamp in UTC for the first data point of the period if specified.
         :param end_time: End timestamp in UTC for the last data point of the period if specified.
@@ -302,30 +310,30 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         :param return_bounds: Include the bounding values?
         """
         return [
-            TimestampedValue(value=entry.Value.Value, timestamp=entry.ServerTimestamp)
+            Sample.from_data_value(entry, self._process_value)
             for entry in await self.ua_node.read_raw_history(
                 starttime=start_time, endtime=end_time, numvalues=num_values, return_bounds=return_bounds
             )
-            if entry.Value is not None
         ]
 
     async def update_from_data_value(self, value: DataValue | DataChangeNotif | None) -> None:
-        """Update both value and timestamp from given data value or subscription callback data."""
+        """Update the cached sample from given data value or subscription callback data.
+
+        Sends `value_changed` only if the value or its status changed, like the OPC UA default data change trigger.
+        """
         if value is None:
             return
         if isinstance(value, DataChangeNotif):
             value = value.monitored_item.Value
 
         assert isinstance(value, DataValue)
-        assert value.Value is not None
 
-        if self._ua_value == value.Value:
+        old_sample = self._sample
+        self._sample = Sample.from_data_value(value, self._process_value)
+
+        if self._sample.variant == old_sample.variant and self._sample.status == old_sample.status:
             return
-
-        self._ua_value = value.Value
-        self._timestamp = value.ServerTimestamp
-
-        await self.value_changed.send(self, self._ua_value)
+        await self.value_changed.send(self, self._sample)
 
     async def write_value(self, value: Any) -> None:
         """Try to directly write the given value to the server.
