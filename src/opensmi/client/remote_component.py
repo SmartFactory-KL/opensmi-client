@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -19,6 +18,7 @@ from asyncua.ua.uaerrors import BadServiceUnsupported
 from opensmi.core import MachineryItemState, Signal
 from opensmi.core.protocols import UaEvent
 from opensmi.core.subscription_manager import UaDataChangeSubscriber, UaEventSubscriber
+from opensmi.core.ua import NodeIdDefinition
 from opensmi.core.ua_node_util import get_child_without_ns, get_children_browse_names, get_type_definition
 from typing_extensions import deprecated, override
 
@@ -40,6 +40,9 @@ if TYPE_CHECKING:
     from opensmi.client.remote_lock import RemoteLock
     from opensmi.client.remote_resource import RemoteResource
     from opensmi.client.remote_server import RemoteServer
+
+# TODO(CaHa): Temp until nodeset is in core
+_ALERT_TYPE = NodeIdDefinition("http://smartfactory.de/UA/MachineSet", ua.Int32(1001))
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -333,7 +336,9 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
 
     async def _setup_notification(self, ua_node: Node) -> None:
         try:
-            await self.server.subscription_manager.subscribe_event(self, ua_node)
+            await self.server.subscription_manager.subscribe_event(
+                self, ua_node, event_types=[self.server.ua_get_node_id(_ALERT_TYPE)]
+            )
         except BadServiceUnsupported:
             # legacy (v4 server)
             try:
@@ -424,20 +429,15 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         if ua_event.Message.Text is None:
             self.logger.warning("Received OPC UA event with no message text!", ua_event=ua_event)
             return
-        # TODO remove split when work-around no longer required
-        text_splits: list[str] = ua_event.Message.Text.split("|||", maxsplit=1)
-        text = text_splits[0]
-        try:
-            error_code = ua_event.ErrorCode  # TODO(CaHa): Fix reading the error code from events
-        except AttributeError:
-            try:
-                error_code = text_splits[1]
-            except IndexError:
-                error_code = ""
+
+        text = ua_event.Message.Text
+        error_code = getattr(ua_event, "ErrorCode", None)
+        if error_code is None and "|||" in text:  # fallback for servers that still append the code; remove later
+            text, error_code = text.split("|||", maxsplit=1)
 
         self.logger.debug("Received OPC UA event", text=text, severity=ua_event.Severity, error_code=error_code)
 
-        notification = NotificationEvent(message=text, severity=ua_event.Severity, error_code=error_code)
+        notification = NotificationEvent(message=text, severity=ua_event.Severity, error_code=error_code or "")
         await self.notification_received.send(self, notification)
 
     @override

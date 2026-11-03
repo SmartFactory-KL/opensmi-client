@@ -42,8 +42,11 @@ requires-python = ">=3.11"
 
 dependencies = [
     "asyncua~=2.1.0",
-    "opensmi-core~=0.5.0",
+    "opensmi-core>=0.7.dev3,<0.8",
 ]
+
+[tool.uv.sources]  # temporary until 0.7 core release
+opensmi-core = { git = "ssh://git@github.com/SmartFactory-KL/opensmi-core.git", rev = "b9b28cbf82faa50efee4b3610d0ea26b3e7121f2" }
 
 [project.urls]
 Repository = "https://github.com/SmartFactory-KL/opensmi-client"
