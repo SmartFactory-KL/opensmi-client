@@ -1,0 +1,20 @@
+pyproject.toml
+  s_558dde763edffb::t_9251375562b575 45,48-49
+  s_558dde763edffb::t_0d611ae7907887 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1c1c42eb75b425442b31fbb8ab2c66f91808f08",
+  "prompts": {},
+  "sessions": {
+    "s_558dde763edffb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c0f11fb-3c77-4da2-b7ad-c4c847ed6c9a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carsten Harms <Carsten.Harms@dfki.de>"
+    }
+  }
+}
