@@ -25,7 +25,7 @@ async def main() -> None:
             await skill.reset(wait=True)
 
         # bulk write the parameters
-        await skill.parameter_set.write_all({"x": 5, "y": 10})
+        await skill.parameter_set.write_all({"X": 5, "Y": 10})
 
         # start the skill and wait for completion
         await skill.start(wait=True)

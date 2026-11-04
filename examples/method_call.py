@@ -25,7 +25,7 @@ async def main() -> None:
         # Step 2: Profit!
         method = machine.method_set["DummyMethod"]
         print("parameters before:", await method.parameter_set.read_all())
-        await method.parameter_set.write_all({"a": 5, "b": 42})
+        await method.parameter_set.write_all({"A": 5, "B": 42})
         await method.call()
         print("results:", await method.final_result_data.read_all())
 

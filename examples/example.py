@@ -43,7 +43,7 @@ async def main():
         # Step 3: Machine should be ready now, use it :)
         skill = machine.skill_set["DummySkill"]
         print("parameters before:", await skill.parameter_set.read_all())
-        await skill.parameter_set.write_all({"x": 5, "y": 42})
+        await skill.parameter_set.write_all({"X": 5, "Y": 42})
         await skill.start(wait=True)
         print("results:", await skill.final_result_data.read_all())
         await skill.reset(wait=True)  # reset after getting the results!
