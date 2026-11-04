@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from asyncua.common.node import Node
     from asyncua.common.subscription import DataChangeNotif
 
-    from opensmi.client.remote_machine import RemoteMachine
     from opensmi.client.remote_server import RemoteServer
 
 
@@ -42,8 +41,8 @@ class RemoteUserData:
     """ Dynamic property indicating whether the user is currently present on the remote server. """
 
 
-class RemoteUser(RemoteUaObject["RemoteMachine"], UaDataChangeSubscriber):
-    """The remote interface for a server-side `User`."""
+class RemoteUser(RemoteUaObject[None], UaDataChangeSubscriber):
+    """The remote interface for a server-side `User`. Users belong to the server, their path is ``/Users/<name>``."""
 
     _folder: ClassVar[str | None] = "Users"
 
@@ -53,11 +52,10 @@ class RemoteUser(RemoteUaObject["RemoteMachine"], UaDataChangeSubscriber):
         name: str | ua.LocalizedText,
         ua_node: Node,
         server: RemoteServer,
-        parent: RemoteMachine,
         **kwargs,
     ) -> None:
         """Create a new instance."""
-        super().__init__(name=name, ua_node=ua_node, parent=parent, server=server, **kwargs)
+        super().__init__(name=name, ua_node=ua_node, parent=None, server=server, **kwargs)
 
         self.data = RemoteUserData(name=self.name)
         self.user_presence_changed = Signal[RemoteUser, bool]()

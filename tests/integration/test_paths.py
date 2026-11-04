@@ -45,7 +45,7 @@ EVERYTHING_BUT_SKILLS = ~BrowseFeature(0) & ~BrowseFeature.SKILL_SET
         ("/M1/MethodSet/Home", "RemoteMethod"),
         ("/M1/MethodSet/Pick", "RemoteMethod"),
         ("/M1/Lock", "RemoteLock"),
-        ("/M1/Users/developer", "RemoteUser"),
+        ("/Users/developer", "RemoteUser"),
         ("/M1/Identification/SerialNumber", "RemoteVariable"),
     ],
 )
@@ -225,9 +225,37 @@ async def test_server_owner_is_canonical(client):
     assert force.aliases == frozenset({ObjectPath.parse("/M1/Monitoring/Force")})
 
 
-async def test_users_of_further_machines_are_aliases(client):
-    operator = client.resolve("/M1/Users/operator")
+async def test_users_belong_to_the_server(opensmi_server, client):
+    server, _, _ = opensmi_server
+    operator = client.resolve("/Users/operator")
 
-    assert client.resolve("/M2/Users/operator") is operator
-    assert operator.aliases == frozenset({ObjectPath.parse("/M2/Users/operator")})
-    assert operator in client.machines["M2"].users
+    assert set(client.users) == set(server.access_control.users)
+    assert client.users["operator"] is operator
+    assert operator.parent is None
+    assert operator.aliases == frozenset()
+    assert client.resolve_optional("/M1/Users/operator") is None
+    assert not hasattr(client.machines["M1"], "users")
+
+
+async def test_users_from_the_machines_without_server_wide_folder(legacy_server):
+    """Servers before opensmi-server 0.3 list the same user nodes below every machine."""
+    server, url = legacy_server
+    with capture_logs() as logs:
+        async with RemoteServer(url, username="remote", password="remote", auto_reconnect=False) as remote:
+            operator = remote.resolve("/Users/operator")
+
+            assert remote.users["operator"] is operator
+            assert set(remote.users) == set(server.access_control.users)  # once each, though listed by two machines
+            assert remote.resolve_optional("/M1/Users/operator") is None
+
+    assert [log["log_level"] for log in logs if log["event"].startswith("Server has no Objects/Users")] == ["info"]
+
+
+async def test_users_follow_the_browse_rules_of_the_root(opensmi_server):
+    _, _, url = opensmi_server
+    no_users = browse_when(match_all, ~BrowseFeature(0) & ~BrowseFeature.USERS)
+    only_m1 = browse_when(match_path("/M1"), BrowseFeature.USERS)
+    async with RemoteServer(
+        url, username="remote", password="remote", auto_reconnect=False, browse_rules=[no_users, only_m1]
+    ) as remote:
+        assert remote.users == {}

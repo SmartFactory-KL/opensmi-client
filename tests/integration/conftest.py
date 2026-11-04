@@ -7,8 +7,10 @@
 The machine has a nested component, a resource, a method, a skill with a feasibility and a precondition check, variable
 groups, a variable shared by two groups, lock and users. Raw asyncua variables with names opensmi-server would never
 produce (``/``, empty, the same name in another namespace) cover the client's sanitizing and suffixing, and a raw
-variable referenced by two groups with ``HasComponent`` covers an owner nothing decides. A second machine ``M2`` lists
-the server's users again, with ``Organizes``.
+variable referenced by two groups with ``HasComponent`` covers an owner nothing decides.
+
+`legacy_server` rebuilds the layout of servers before opensmi-server 0.3: no ``Objects/Users``, every machine lists the
+same user nodes in its ``MachineryBuildingBlocks/Users``.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from collections.abc import AsyncGenerator
 import pytest_asyncio
 from asyncua import ua
 from opensmi.core.nodesets import SmartFactoryMachineSetNodeIds
+from opensmi.core.ua_node_util import get_child_without_ns
 from opensmi.server import (
     BaseComponent,
     BaseMachine,
@@ -147,7 +150,7 @@ async def _add_raw_variables(server: Server, machine: TestMachine) -> None:
 
 
 class _PlainMachine(BaseMachine):
-    """Machine ``M2``: only lists the server's users again."""
+    """A machine without any objects of its own."""
 
     @override
     async def _write_identification(self) -> None:
@@ -175,6 +178,36 @@ async def opensmi_server() -> AsyncGenerator[tuple[Server, TestMachine, str]]:
         await _add_raw_variables(server, machine)
         await server.start(blocking=False)
         yield server, machine, f"opc.tcp://127.0.0.1:{port}/server"
+
+
+async def _move_users_to_the_machines(server: Server) -> None:
+    """Replace ``Objects/Users`` by a ``Users`` folder per machine, each referencing the same user nodes."""
+    users = [user.ua_node for user in server.users]
+    await server.users.ua_node.delete(recursive=False)
+    for machine in server.machines:
+        building_blocks = await get_child_without_ns(machine.ua_node, browse_name="MachineryBuildingBlocks")
+        folder = await building_blocks.add_object(
+            ua.NodeId(ua.String(f"legacy.{machine.name}.Users"), ua.Int16(1)),
+            ua.QualifiedName("Users", server.ua_get_namespace_index(SmartFactoryMachineSetNodeIds.URI)),
+            objecttype=server.ua_get_node_id(SmartFactoryMachineSetNodeIds.UsersType),
+            instantiate_optional=False,  # no "User<no>" placeholder child
+        )
+        for user in users:
+            await folder.add_reference(user.nodeid, ua.object_ids.ObjectIds.HasComponent)
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def legacy_server() -> AsyncGenerator[tuple[Server, str]]:
+    """A started opensmi-server with two machines, rebuilt to the layout before opensmi-server 0.3."""
+    port = _free_port()
+    config = ServerConfiguration()
+    config.ua_server.endpoint_address = f"opc.tcp://127.0.0.1:{port}/server"
+    async with Server(config=config) as server:
+        await server.add_machine(_PlainMachine(name="M1"))  # pyright: ignore[reportAbstractUsage]
+        await server.add_machine(_PlainMachine(name="M2"))  # pyright: ignore[reportAbstractUsage]
+        await _move_users_to_the_machines(server)
+        await server.start(blocking=False)
+        yield server, f"opc.tcp://127.0.0.1:{port}/server"
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")

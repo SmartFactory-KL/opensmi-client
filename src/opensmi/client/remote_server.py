@@ -13,6 +13,7 @@ import uuid
 from asyncio import Task
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, ClassVar, Never, Self
 
 import structlog
@@ -24,12 +25,13 @@ from asyncua.common.subscription import DataChangeNotif
 from asyncua.crypto.cert_gen import generate_private_key, generate_self_signed_app_certificate
 from asyncua.crypto.security_policies import SECURITY_POLICY_TYPE_MAP
 from asyncua.ua import SecurityPolicyType, UaError
-from asyncua.ua.uaerrors import BadIdentityTokenInvalid, BadIdentityTokenRejected, BadUserAccessDenied
+from asyncua.ua.uaerrors import BadIdentityTokenInvalid, BadIdentityTokenRejected, BadNoMatch, BadUserAccessDenied
 from cryptography import x509
 from cryptography.hazmat._oid import ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import serialization
 from opensmi.core import Signal
 from opensmi.core.base_server import BaseServer
+from opensmi.core.nodesets import SmartFactoryMachineSetNodeIds
 from opensmi.core.paths import ObjectPath, unique_segments
 from opensmi.core.subscription_manager import SubscriptionManager, UaDataChangeSubscriber
 from opensmi.core.ua_node_util import get_child_without_ns, get_children_browse_names
@@ -39,6 +41,7 @@ from opensmi.client.browse import DEFAULT_BROWSE_RULE, BrowseFeature, BrowseRule
 from opensmi.client.common import gather
 from opensmi.client.remote_machine import RemoteMachine
 from opensmi.client.remote_ua_object import RemoteUaObject, plain_node_id
+from opensmi.client.remote_user import RemoteUser
 
 
 class RemoteServerStatus(Enum):
@@ -151,6 +154,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         )
 
         self._machines: dict[str, RemoteMachine] = {}
+        self._users: dict[str, RemoteUser] = {}
         self._pending_aliases: list[tuple[ObjectPath, ua.NodeId, Callable[[RemoteUaObject], None]]] = []
         """Nodes listed in a place that doesn't own them, attached once everything is browsed."""
 
@@ -371,6 +375,7 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             self._namespace_map[namespace] = ns_idx
 
         self._machines.clear()
+        self._users.clear()
         self._pending_aliases.clear()
         self._clear_ua_objects()
         await self.subscription_manager.clear_subscriptions()
@@ -378,7 +383,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
 
         if self.browse_rules:
             await self._set_status(RemoteServerStatus.BROWSING)
-            await self._browse_machines()  # Iterate through all machines
+            ua_machines = await self._browse_machines()  # Iterate through all machines
+            await self._browse_users(ua_machines)
 
         await self._setup_subscriptions()
         self.logger.info("Monitoring items", no_of_items=self.subscription_manager.no_of_monitored_items)
@@ -409,8 +415,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         await machine.init()
         self._machines[machine.path.name] = machine
 
-    async def _browse_machines(self) -> None:
-        """Iterate through all machines."""
+    async def _browse_machines(self) -> list[Node]:
+        """Iterate through all machines; return the nodes of all of them, browsed or not."""
         result: Mapping[Node, ua.QualifiedName] = {}
         try:
             ua_machines = self._ua_client.get_node(
@@ -450,8 +456,61 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
                     browse_rules=self.browse_rules,
                 )
                 tasks.append(self._init_machine(machine))
-        self.init_exceptions = await gather(tasks)
+        self.init_exceptions.extend(await gather(tasks))
         self._attach_aliases()
+        return list(result)
+
+    async def _browse_users(self, ua_machines: Iterable[Node]) -> None:
+        """Browse the users from the server-wide ``Objects/Users`` folder.
+
+        Servers without it (opensmi-server < 0.3) list the users below each machine's ``MachineryBuildingBlocks``;
+        then the users are read from there, one object per node.
+        """
+        if BrowseFeature.USERS not in evaluate_browse_features(self.browse_rules, self.path):
+            self.logger.info("Skipped browsing users...")
+            return
+
+        folders = await self._server_wide_users_folders()
+        if not folders:
+            self.logger.info("Server has no Objects/Users, reading users from the machines")
+            folders = await self._machine_users_folders(ua_machines)
+
+        users: dict[ua.NodeId, tuple[Node, str]] = {}
+        for folder in folders:
+            for node, browse_name in (await get_children_browse_names(folder)).items():
+                users.setdefault(plain_node_id(node.nodeid), (node, browse_name.Name or ""))
+
+        segments = unique_segments(
+            (self.ua_to_node_id_definition(node_id), name) for node_id, (_, name) in users.items()
+        )
+        tasks: list[Awaitable] = []
+        for node_id, (node, name) in users.items():
+            segment = segments[self.ua_to_node_id_definition(node_id)]
+            user = RemoteUser(name=name, segment=segment, ua_node=node, server=self)
+            tasks.extend((user.init(), user.ua_read_type()))
+            self._users[segment] = user
+        self.init_exceptions.extend(await gather(tasks))
+
+    async def _server_wide_users_folders(self) -> list[Node]:
+        """Return ``Objects/Users`` (BrowseName ``Users`` in the MachineSet namespace) as list, empty if missing."""
+        namespace = self._namespace_map.get(SmartFactoryMachineSetNodeIds.URI)
+        children = await get_children_browse_names(self._ua_client.get_objects_node())
+        return [
+            node
+            for node, browse_name in children.items()
+            if browse_name.Name == "Users" and browse_name.NamespaceIndex == namespace
+        ]
+
+    async def _machine_users_folders(self, ua_machines: Iterable[Node]) -> list[Node]:
+        """Return the ``MachineryBuildingBlocks/Users`` folders of the machines that have one."""
+        folders: list[Node] = []
+        for ua_machine in ua_machines:
+            try:
+                building_blocks = await get_child_without_ns(ua_machine, browse_name="MachineryBuildingBlocks")
+                folders.append(await get_child_without_ns(building_blocks, browse_name="Users"))
+            except BadNoMatch:
+                continue
+        return folders
 
     def _add_pending_alias(
         self, path: ObjectPath, node_id: ua.NodeId, attach: Callable[[RemoteUaObject], None]
@@ -489,6 +548,11 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
     def machines(self) -> dict[str, RemoteMachine]:
         """Provide all available machines in dictionary form using the name of the machine as the key."""
         return self._machines
+
+    @property
+    def users(self) -> Mapping[str, RemoteUser]:
+        """Users of the server by path segment (their name, unless suffixed). Empty if not browsed."""
+        return MappingProxyType(self._users)
 
     @property
     def username(self) -> str:
