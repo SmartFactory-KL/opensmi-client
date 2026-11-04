@@ -1,0 +1,64 @@
+src/opensmi/client/remote_ua_object.py
+  s_f6cc623adfb8dd::t_d17136b9b50d81 38,43-47,51-52
+  s_f6cc623adfb8dd::t_96b5b5bd50d359 8,15
+  s_f6cc623adfb8dd::t_cbfeaadb6e1a97 94-100
+src/opensmi/client/__init__.py
+  s_f6cc623adfb8dd::t_313641a7175ae3 9-10,23
+  s_f6cc623adfb8dd::t_6314b07ab6b340 29-49
+src/opensmi/client/remote_callable.py
+  s_f6cc623adfb8dd::t_fd826683c754ce 44,47-49
+src/opensmi/client/remote_method.py
+  s_f6cc623adfb8dd::t_8359bd53ccdf16 10,22-23
+src/opensmi/client/remote_skill.py
+  s_f6cc623adfb8dd::t_fd826683c754ce 12,22,63-64,75,78-80,272-294
+tests/integration/test_paths.py
+  s_f6cc623adfb8dd::t_c3eddac7bf4976 1-204
+  s_f6cc623adfb8dd::t_9aef440813939e 205-217
+src/opensmi/client/remote_variable_container.py
+  s_f6cc623adfb8dd::t_ef44acfc3f3adc 12,67,74,108,122
+  s_f6cc623adfb8dd::t_5ab98672ad2eeb 82-87
+  s_f6cc623adfb8dd::t_a0ee2a0319002f 61-64
+  s_f6cc623adfb8dd::t_c3eddac7bf4976 88-90
+  s_f6cc623adfb8dd::t_3783500e48fc0d 13,26-30,47,49,52,59-60,65-66,68-73,75-76,78-81,92,96-107,109-121,123-126
+tests/integration/conftest.py
+  s_f6cc623adfb8dd::t_f6ba5fa6591982 1-167
+src/opensmi/client/remote_variable.py
+  s_f6cc623adfb8dd::t_fd826683c754ce 82,85
+src/opensmi/client/remote_server.py
+  s_f6cc623adfb8dd::t_ef44acfc3f3adc 16-17,34,44-46,158-159,378-379,408-410,414,436-442,447,451,458-474
+src/opensmi/client/remote_resource.py
+  s_f6cc623adfb8dd::t_8359bd53ccdf16 9-10,16-17
+src/opensmi/client/remote_component.py
+  s_f6cc623adfb8dd::t_2a4e67abb9879d 19,519
+  s_f6cc623adfb8dd::t_ef44acfc3f3adc 192-193
+  s_f6cc623adfb8dd::t_8359bd53ccdf16 11,518
+  s_f6cc623adfb8dd::t_aa362450b6fb89 29,82,85,190,194-228,236-241,252,267,275,283-287,290,296-301,305,313-317,346,350-355,359,367-371
+  s_f6cc623adfb8dd::t_20413504f2a99b 377
+tests/unit/test_exports.py
+  s_f6cc623adfb8dd::t_46bb513d8e91a3 1-21
+src/opensmi/client/browse.py
+  s_f6cc623adfb8dd::t_581173066c167c 12-14,60,78,88-94,97-112
+src/opensmi/client/remote_user.py
+  s_f6cc623adfb8dd::t_8359bd53ccdf16 10,48-49
+tests/unit/test_browse.py
+  s_f6cc623adfb8dd::t_c3eddac7bf4976 1-47
+src/opensmi/client/remote_machine.py
+  s_f6cc623adfb8dd::t_fd826683c754ce 38,43
+  s_f6cc623adfb8dd::t_e5ad3bb5c4fb7d 66,68-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47e2c3c9dd66f9be6252b3c49a15c9566fb1c067",
+  "prompts": {},
+  "sessions": {
+    "s_f6cc623adfb8dd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09ed30be-351e-4ea9-92e4-ed58b5bfb384",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carsten Harms <Carsten.Harms@dfki.de>"
+    }
+  }
+}
