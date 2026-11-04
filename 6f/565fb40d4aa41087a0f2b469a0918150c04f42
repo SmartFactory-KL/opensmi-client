@@ -1,0 +1,35 @@
+src/opensmi/client/remote_variable_container.py
+  s_f6cc623adfb8dd::t_61bd9dba1ffafc 58,60
+  s_f6cc623adfb8dd::t_509baf3b9d475c 59
+  s_f6cc623adfb8dd::t_1a5d7d0e76de0d 7,52,54-56,64-71
+tests/integration/conftest.py
+  s_f6cc623adfb8dd::t_46ab64eea99654 9-11,142-156,174
+src/opensmi/client/remote_ua_object.py
+  s_f6cc623adfb8dd::t_1a5d7d0e76de0d 9,14,17,28-43,114-175
+src/opensmi/client/remote_component.py
+  s_f6cc623adfb8dd::t_509baf3b9d475c 217
+tests/integration/test_paths.py
+  s_f6cc623adfb8dd::t_5589ecc7e06c55 73,89,209,212-214,216-233
+src/opensmi/client/remote_machine.py
+  s_f6cc623adfb8dd::t_1a5d7d0e76de0d 64,66-75,77,81-85
+  s_f6cc623adfb8dd::t_509baf3b9d475c 20,76
+src/opensmi/client/remote_server.py
+  s_f6cc623adfb8dd::t_1a5d7d0e76de0d 41,154-155,456-459,461-469,471,473-475
+  s_f6cc623adfb8dd::t_509baf3b9d475c 14,16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6f565fb40d4aa41087a0f2b469a0918150c04f42",
+  "prompts": {},
+  "sessions": {
+    "s_f6cc623adfb8dd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09ed30be-351e-4ea9-92e4-ed58b5bfb384",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carsten Harms <Carsten.Harms@dfki.de>"
+    }
+  }
+}
