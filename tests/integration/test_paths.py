@@ -70,6 +70,7 @@ async def test_checks_lie_below_their_skill(client):
     check = machine.feasibility_check_set["Pick"]
 
     assert isinstance(check, RemoteSkillCheck)
+    assert check.name == check.path.name == "FeasibilityCheck"
     assert check.skill is skill
     assert check.path == skill.path / "FeasibilityCheck"
     assert machine.precondition_check_set["Pick"].path == skill.path / "PreconditionCheck"
@@ -85,7 +86,7 @@ async def test_server_path_is_the_root(client):
 async def test_names_from_other_servers_are_sanitized_and_suffixed(client):
     monitoring = client.machines["M1"].monitoring
 
-    assert sorted(monitoring._variables) == ["Force", "Pick_Place", "Temperature", "Temperature_2", "_"]
+    assert sorted(monitoring._variables) == ["Force", "Pick_Place", "Shared", "Temperature", "Temperature_2", "_"]
     assert monitoring["Pick_Place"].name == "Pick/Place"
     assert monitoring["_"].name == ""
 
@@ -205,13 +206,28 @@ async def test_objects_not_matched_by_a_rule_are_not_browsed(opensmi_server):
 
 
 async def test_ambiguous_owner_is_logged_once(opensmi_server):
-    """Today's opensmi-server references a shared variable with two HasComponent, so nothing decides the owner."""
+    """Only the raw variable referenced by two groups with HasComponent has no decided owner."""
     _, _, url = opensmi_server
     with capture_logs() as logs:
-        async with RemoteServer(url, username="remote", password="remote", auto_reconnect=False):
-            pass
+        async with RemoteServer(url, username="remote", password="remote", auto_reconnect=False) as remote:
+            shared = remote.resolve("/M1/ParameterSet/Shared")
+            assert remote.resolve("/M1/Monitoring/Shared") is shared
 
-    ambiguous = [log for log in logs if log["event"].startswith("Variable has several owning containers")]
-    assert len(ambiguous) == 1
-    assert ambiguous[0]["log_level"] == "warning"
-    assert ambiguous[0]["path"].endswith("/Force")
+    ambiguous = [log for log in logs if log["event"].startswith("Node has several owners")]
+    assert [(log["log_level"], log["path"]) for log in ambiguous] == [("warning", str(shared.path))]
+
+
+async def test_server_owner_is_canonical(client):
+    """opensmi-server lists the variable in Monitoring with Organizes; ParameterSet owns it."""
+    force = client.resolve("/M1/ParameterSet/Force")
+
+    assert force.path == ObjectPath.parse("/M1/ParameterSet/Force")
+    assert force.aliases == frozenset({ObjectPath.parse("/M1/Monitoring/Force")})
+
+
+async def test_users_of_further_machines_are_aliases(client):
+    operator = client.resolve("/M1/Users/operator")
+
+    assert client.resolve("/M2/Users/operator") is operator
+    assert operator.aliases == frozenset({ObjectPath.parse("/M2/Users/operator")})
+    assert operator in client.machines["M2"].users

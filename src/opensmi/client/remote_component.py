@@ -214,7 +214,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
             if (check_node := children.pop(check_name, None)) is not None:
                 check = RemoteSkillCheck(
                     skill=skill,
-                    name=name,
+                    name=check_name,
                     segment=check_name,
                     ua_node=check_node,
                     server=self.server,

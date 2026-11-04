@@ -12,12 +12,12 @@ from typing import TYPE_CHECKING
 
 from asyncua import ua
 from asyncua.common.node import Node
-from opensmi.core.ua_node_util import get_children_browse_names
 from typing_extensions import override
 
 from opensmi.client.browse import BrowseFeature, BrowseRule
 from opensmi.client.common import gather
 from opensmi.client.remote_component import BaseRemoteComponent
+from opensmi.client.remote_ua_object import RemoteUaObject
 from opensmi.client.remote_user import RemoteUser
 
 if TYPE_CHECKING:
@@ -61,18 +61,27 @@ class RemoteMachine(BaseRemoteComponent):
         return self._users
 
     async def _browse_users(self, ua_node: Node) -> None:
+        """Browse the users; users owned by another machine's ``Users`` are attached as aliases later."""
         tasks: list[Awaitable] = []
-        users_browsed = await get_children_browse_names(ua_node)
-        segments = self._unique_segments(users_browsed)
-        for user_node, browse_name in users_browsed.items():
-            user = RemoteUser(
-                name=browse_name.Name, segment=segments[user_node], ua_node=user_node, parent=self, server=self.server
-            )
-            tasks.append(user.init())
-            tasks.append(user.ua_read_type())
-            self._users.append(user)
+        for child in await self._browse_owned_children(ua_node, nodeclassmask=ua.NodeClass.Object):
+            if child.owned:
+                user = RemoteUser(
+                    name=child.name, segment=child.segment, ua_node=child.node, parent=self, server=self.server
+                )
+                tasks.append(user.init())
+                tasks.append(user.ua_read_type())
+                self._users.append(user)
+            else:
+                self.server._add_pending_alias(  # noqa: SLF001
+                    self.path / "Users" / child.segment, child.node.nodeid, self._attach_user
+                )
 
         self.init_exceptions.extend(await gather(tasks))
+
+    def _attach_user(self, user: RemoteUaObject) -> None:
+        """List a user owned by another machine here."""
+        assert isinstance(user, RemoteUser)
+        self._users.append(user)
 
     @override
     async def _init_machinery_building_blocks_handle_node(

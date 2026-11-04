@@ -11,10 +11,9 @@ import contextlib
 import datetime
 import uuid
 from asyncio import Task
-from collections.abc import Awaitable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from enum import Enum
-
-from typing import TYPE_CHECKING, Any, ClassVar, Never, Self
+from typing import Any, ClassVar, Never, Self
 
 import structlog
 from asyncua import ua
@@ -39,10 +38,7 @@ from typing_extensions import override
 from opensmi.client.browse import DEFAULT_BROWSE_RULE, BrowseFeature, BrowseRule, evaluate_browse_features
 from opensmi.client.common import gather
 from opensmi.client.remote_machine import RemoteMachine
-from opensmi.client.remote_ua_object import RemoteUaObject
-
-if TYPE_CHECKING:
-    from opensmi.client.remote_variable_container import RemoteVariableContainer
+from opensmi.client.remote_ua_object import RemoteUaObject, plain_node_id
 
 
 class RemoteServerStatus(Enum):
@@ -155,8 +151,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         )
 
         self._machines: dict[str, RemoteMachine] = {}
-        self._pending_aliases: list[tuple[RemoteVariableContainer, ua.NodeId, str]] = []
-        """Variables listed in a container that doesn't own them, attached once everything is browsed."""
+        self._pending_aliases: list[tuple[ObjectPath, ua.NodeId, Callable[[RemoteUaObject], None]]] = []
+        """Nodes listed in a place that doesn't own them, attached once everything is browsed."""
 
         self.logger = structlog.getLogger(__name__, url=url, username=username)
 
@@ -457,20 +453,26 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         self.init_exceptions = await gather(tasks)
         self._attach_aliases()
 
-    def _attach_aliases(self) -> None:
-        """Attach the aliases the variable containers found, now that every owning container is browsed."""
-        from opensmi.client.remote_variable import RemoteVariable  # prevent circular import
+    def _add_pending_alias(
+        self, path: ObjectPath, node_id: ua.NodeId, attach: Callable[[RemoteUaObject], None]
+    ) -> None:
+        """Remember that the node ``node_id``, owned elsewhere, is also listed at ``path``.
 
-        for container, node_id, segment in self._pending_aliases:
-            variable = self.get_ua_object_optional(node_id)
-            if isinstance(variable, RemoteVariable):
-                container._list_alias(variable, segment)  # noqa: SLF001
-            else:
+        Once everything is browsed, its object gets ``path`` as alias and is passed to ``attach``.
+        """
+        self._pending_aliases.append((path, node_id, attach))
+
+    def _attach_aliases(self) -> None:
+        """Attach the aliases found while browsing, now that every owner is browsed."""
+        for path, node_id, attach in self._pending_aliases:
+            obj = self.get_ua_object_optional(plain_node_id(node_id))
+            if obj is None:
                 self.logger.warning(
-                    "Variable listed in a container, but its owner wasn't browsed",
-                    path=str(container.path / segment),
-                    node_id=node_id.to_string(),
+                    "Node listed here, but its owner wasn't browsed", path=str(path), node_id=node_id.to_string()
                 )
+                continue
+            obj._add_alias(path)  # noqa: SLF001
+            attach(obj)
         self._pending_aliases.clear()
 
     @property

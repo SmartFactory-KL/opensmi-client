@@ -6,7 +6,9 @@
 
 The machine has a nested component, a resource, a method, a skill with a feasibility and a precondition check, variable
 groups, a variable shared by two groups, lock and users. Raw asyncua variables with names opensmi-server would never
-produce (``/``, empty, the same name in another namespace) cover the client's sanitizing and suffixing.
+produce (``/``, empty, the same name in another namespace) cover the client's sanitizing and suffixing, and a raw
+variable referenced by two groups with ``HasComponent`` covers an owner nothing decides. A second machine ``M2`` lists
+the server's users again, with ``Organizes``.
 """
 
 from __future__ import annotations
@@ -137,6 +139,21 @@ async def _add_raw_variables(server: Server, machine: TestMachine) -> None:
     await monitoring.add_variable(
         ua.NodeId(ua.String("raw.duplicate"), ua.Int16(foreign)), ua.QualifiedName("Temperature", foreign), 3.0
     )
+    # owned by two groups, nothing decides which one
+    shared = await machine.parameter_set.ua_node.add_variable(
+        ua.NodeId(ua.String("raw.shared"), own), ua.QualifiedName("Shared", own), 4.0
+    )
+    await monitoring.add_reference(shared.nodeid, ua.object_ids.ObjectIds.HasComponent)
+
+
+class _PlainMachine(BaseMachine):
+    """Machine ``M2``: only lists the server's users again."""
+
+    @override
+    async def _write_identification(self) -> None:
+        await self.identification.SerialNumber.write("machine-2")
+        await self.identification.ProductInstanceUri.write("urn:opensmi-client:tests:machine-2")
+        await self.identification.Manufacturer.write(ua.LocalizedText("SmartFactory KL", "en"))
 
 
 def _free_port() -> int:
@@ -154,6 +171,7 @@ async def opensmi_server() -> AsyncGenerator[tuple[Server, TestMachine, str]]:
     machine = TestMachine(name="M1")  # pyright: ignore[reportAbstractUsage]  ua_log_* come from mixins at runtime
     async with Server(config=config) as server:
         await server.add_machine(machine)
+        await server.add_machine(_PlainMachine(name="M2"))  # pyright: ignore[reportAbstractUsage]
         await _add_raw_variables(server, machine)
         await server.start(blocking=False)
         yield server, machine, f"opc.tcp://127.0.0.1:{port}/server"
