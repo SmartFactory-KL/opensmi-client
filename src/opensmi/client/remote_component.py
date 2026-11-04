@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from asyncua import ua
 from asyncua.common.node import Node
@@ -16,9 +16,9 @@ from asyncua.common.subscription import DataChangeNotif
 from asyncua.ua.status_codes import StatusCodes
 from asyncua.ua.uaerrors import BadServiceUnsupported
 from opensmi.core import MachineryItemState, Signal
+from opensmi.core.nodesets import SmartFactoryMachineSetNodeIds
 from opensmi.core.protocols import UaEvent
 from opensmi.core.subscription_manager import UaDataChangeSubscriber, UaEventSubscriber
-from opensmi.core.ua import NodeIdDefinition
 from opensmi.core.ua_node_util import get_child_without_ns, get_children_browse_names, get_type_definition
 from typing_extensions import deprecated, override
 
@@ -26,7 +26,7 @@ from opensmi.client.browse import BrowseFeature, BrowseRule, evaluate_browse_fea
 from opensmi.client.common import gather
 from opensmi.client.errors import UnknownStateError
 from opensmi.client.remote_method import RemoteMethod
-from opensmi.client.remote_skill import RemoteSkill
+from opensmi.client.remote_skill import RemoteSkill, RemoteSkillCheck
 from opensmi.client.remote_ua_object import RemoteUaObject
 from opensmi.client.remote_variable_container import (
     Attributes,
@@ -40,9 +40,6 @@ if TYPE_CHECKING:
     from opensmi.client.remote_lock import RemoteLock
     from opensmi.client.remote_resource import RemoteResource
     from opensmi.client.remote_server import RemoteServer
-
-# TODO(CaHa): Temp until nodeset is in core
-_ALERT_TYPE = NodeIdDefinition("http://smartfactory.de/UA/MachineSet", ua.Int32(1001))
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -82,10 +79,10 @@ def _parse_item_state(val: str | ua.LocalizedText | None) -> MachineryItemState 
         raise UnknownStateError(msg) from None
 
 
-async def _init_skill(skill: RemoteSkill, *, target_mapping: dict[str, RemoteSkill]) -> None:
+async def _init_skill(skill: RemoteSkill, *, target_mapping: dict[str, RemoteSkill], key: str) -> None:
     await skill.init()
     await skill.ua_read_type()
-    target_mapping[skill.name] = skill
+    target_mapping[key] = skill
 
 
 class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber, UaEventSubscriber):
@@ -190,30 +187,45 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         """Return human-readable component type (mainly for UI purposes)."""
         return self._ua_type
 
-    async def _browse_skill(self, ua_node: Node, name: str) -> None:
+    async def _browse_skill(self, ua_node: Node, name: str, segment: str) -> None:
         self.logger.info("Processing skill...", name=name)
-        tasks: list[Awaitable] = []
-        for child, browse_name in (await get_children_browse_names(ua_node)).items():
-            match browse_name.Name:
-                case "SkillExecution":
-                    skill = RemoteSkill(
-                        name=name, ua_node=child, server=self.server, parent=self, browse_rules=self.browse_rules
-                    )
-                    tasks.append(_init_skill(skill, target_mapping=self.skill_set))
-                case "FeasibilityCheck":
-                    feasibility_check = RemoteSkill(
-                        name=name, ua_node=child, server=self.server, parent=self, browse_rules=self.browse_rules
-                    )
-                    tasks.append(_init_skill(feasibility_check, target_mapping=self.feasibility_check_set))
-                case "PreconditionCheck":
-                    precondition_check = RemoteSkill(
-                        name=name, ua_node=child, server=self.server, parent=self, browse_rules=self.browse_rules
-                    )
-                    tasks.append(_init_skill(precondition_check, target_mapping=self.precondition_check_set))
-                case _:
-                    self.logger.debug(
-                        "Found unsupported node in skill node!", ua_node=str(child.nodeid), browse_name=browse_name
-                    )
+        children: dict[str, Node] = {
+            str(browse_name.Name): child for child, browse_name in (await get_children_browse_names(ua_node)).items()
+        }
+        execution = children.pop("SkillExecution", None)
+        if execution is None:
+            self.logger.warning("Skill without SkillExecution, skipped", name=name, ua_node=str(ua_node.nodeid))
+            return
+
+        # the skill first: its checks' paths lie below it, and objects register top-down
+        skill = RemoteSkill(
+            name=name,
+            segment=segment,
+            ua_node=execution,
+            server=self.server,
+            parent=self,
+            browse_rules=self.browse_rules,
+        )
+        tasks: list[Awaitable] = [_init_skill(skill, target_mapping=self.skill_set, key=segment)]
+        for check_name, target_mapping in (
+            ("FeasibilityCheck", self.feasibility_check_set),
+            ("PreconditionCheck", self.precondition_check_set),
+        ):
+            if (check_node := children.pop(check_name, None)) is not None:
+                check = RemoteSkillCheck(
+                    skill=skill,
+                    name=name,
+                    segment=check_name,
+                    ua_node=check_node,
+                    server=self.server,
+                    parent=self,
+                    browse_rules=self.browse_rules,
+                )
+                tasks.append(_init_skill(check, target_mapping=target_mapping, key=segment))
+        for browse_name, child in children.items():
+            self.logger.debug(
+                "Found unsupported node in skill node!", ua_node=str(child.nodeid), browse_name=browse_name
+            )
 
         self.init_exceptions.extend(await gather(tasks))
 
@@ -221,10 +233,12 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         """Browse all skills in given ``ua_node``."""
         self._ua_skill_set_node = ua_node
 
-        tasks: list[Awaitable] = []
-        for child, browse_name in (await get_children_browse_names(ua_node)).items():
-            tasks.append(self._browse_skill(ua_node=child, name=browse_name.Name))
-
+        children = await get_children_browse_names(ua_node)
+        segments = self._unique_segments(children)
+        tasks = (
+            self._browse_skill(ua_node=child, name=browse_name.Name, segment=segments[child])
+            for child, browse_name in children.items()
+        )
         self.init_exceptions.extend(await gather(tasks))
 
     async def _browse_lock(self, ua_node: Node) -> None:
@@ -235,7 +249,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
         self.init_exceptions.extend(await gather((lock.init(), lock.ua_read_type())))
         self._lock = lock
 
-    async def _browse_component(self, ua_node: Node, *, name: str) -> None:
+    async def _browse_component(self, ua_node: Node, *, name: str, segment: str) -> None:
         """Browse a single component in given ``ua_node`` with ``name``."""
         try:
             # TODO(CaHa): enable something like this via setup before browsing
@@ -250,6 +264,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
             ua_type = await get_type_definition(ua_node)
             component = RemoteComponent(
                 name=name,
+                segment=segment,
                 ua_node=ua_node,
                 parent=self,
                 server=self.server,
@@ -257,7 +272,7 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
                 ua_type=ua_type,
             )
             await component.init()
-            self.components[component.name] = component
+            self.components[segment] = component
         except BaseException as err:
             err.add_note(f"Failed to initialize component {name} @ {ua_node.nodeid.to_string()}")
             raise
@@ -265,20 +280,29 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
     async def _browse_components(self, ua_node: Node) -> None:
         """Browse all components in given ``ua_node``."""
         children = await get_children_browse_names(ua_node)
-        tasks = (self._browse_component(child, name=browse_name.Name) for child, browse_name in children.items())
+        segments = self._unique_segments(children)
+        tasks = (
+            self._browse_component(child, name=browse_name.Name, segment=segments[child])
+            for child, browse_name in children.items()
+        )
         self.init_exceptions.extend(await gather(tasks))
 
-    async def _browse_resource(self, ua_node: Node, *, name: str) -> None:
+    async def _browse_resource(self, ua_node: Node, *, name: str, segment: str) -> None:
         """Browse a single resource in given ``ua_node`` with ``name``."""
         from opensmi.client.remote_resource import RemoteResource  # prevent circular import
 
         try:
             resource = RemoteResource(
-                name=name, ua_node=ua_node, server=self.server, parent=self, browse_rules=self.browse_rules
+                name=name,
+                segment=segment,
+                ua_node=ua_node,
+                server=self.server,
+                parent=self,
+                browse_rules=self.browse_rules,
             )
             await resource.init()
             await resource.ua_read_type()
-            self.resources[resource.name] = resource
+            self.resources[segment] = resource
         except BaseException as err:
             err.add_note(f"Failed to initialize resource {name} @ {ua_node.nodeid.to_string()}")
             raise
@@ -286,7 +310,11 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
     async def _browse_resources(self, ua_node: Node) -> None:
         """Browse all resources in given ``ua_node``."""
         children = await get_children_browse_names(ua_node)
-        tasks = (self._browse_resource(child, name=browse_name.Name) for child, browse_name in children.items())
+        segments = self._unique_segments(children)
+        tasks = (
+            self._browse_resource(child, name=browse_name.Name, segment=segments[child])
+            for child, browse_name in children.items()
+        )
         self.init_exceptions.extend(await gather(tasks))
 
     async def _init_machinery_building_blocks_handle_node(
@@ -315,15 +343,20 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
                     ):
                         self.logger.debug("Found unsupported machinery building block", browse_name=browse_name)
 
-    async def _browse_method(self, ua_node: Node, *, name: str) -> None:
+    async def _browse_method(self, ua_node: Node, *, name: str, segment: str) -> None:
         """Browse a single method in given ``ua_node`` with ``name``."""
         try:
             method = RemoteMethod(
-                name=name, ua_node=ua_node, server=self.server, parent=self, browse_rules=self.browse_rules
+                name=name,
+                segment=segment,
+                ua_node=ua_node,
+                server=self.server,
+                parent=self,
+                browse_rules=self.browse_rules,
             )
             await method.init()
             await method.ua_read_type()
-            self.method_set[method.name] = method
+            self.method_set[segment] = method
         except BaseException as err:
             err.add_note(f"Failed to initialize method {name} @ {ua_node.nodeid.to_string()}")
             raise
@@ -331,13 +364,17 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
     async def _browse_methods(self, ua_node: Node) -> None:
         """Browse all methods in given ``ua_node``."""
         children = await get_children_browse_names(ua_node)
-        tasks = (self._browse_method(child, name=browse_name.Name) for child, browse_name in children.items())
+        segments = self._unique_segments(children)
+        tasks = (
+            self._browse_method(child, name=browse_name.Name, segment=segments[child])
+            for child, browse_name in children.items()
+        )
         self.init_exceptions.extend(await gather(tasks))
 
     async def _setup_notification(self, ua_node: Node) -> None:
         try:
             await self.server.subscription_manager.subscribe_event(
-                self, ua_node, event_types=[self.server.ua_get_node_id(_ALERT_TYPE)]
+                self, ua_node, event_types=[self.server.ua_get_node_id(SmartFactoryMachineSetNodeIds.AlertType)]
             )
         except BadServiceUnsupported:
             # legacy (v4 server)
@@ -477,6 +514,8 @@ class BaseRemoteComponent(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSub
 
 class RemoteComponent(BaseRemoteComponent):
     """The remote interface for a server-side `BaseComponent`."""
+
+    _folder: ClassVar[str | None] = "Components"
 
     @property
     def lock(self) -> RemoteLock | None:

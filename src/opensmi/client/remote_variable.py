@@ -79,9 +79,10 @@ class RemoteVariable(RemoteUaObject["RemoteVariableContainer"], UaDataChangeSubs
         ua_node: Node,
         server: RemoteServer,
         parent: RemoteVariableContainer,
+        segment: str | None = None,
     ) -> None:
         """Create a new instance. Must be asynchronously initialized with ``init()`` before use."""
-        super().__init__(name=name, ua_node=ua_node, server=server, parent=parent)
+        super().__init__(name=name, segment=segment, ua_node=ua_node, server=server, parent=parent)
 
         self._valid_values: dict[int, str] | dict[str, str] = {}
         self._is_writable: bool = False

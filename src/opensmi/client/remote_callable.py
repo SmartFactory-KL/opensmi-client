@@ -41,9 +41,12 @@ class RemoteCallable(RemoteUaObject["BaseRemoteComponent"]):
         server: RemoteServer,
         parent: BaseRemoteComponent,
         browse_rules: Iterable[BrowseRule] | None,
+        segment: str | None = None,
     ) -> None:
         """Create a new instance. Must be asynchronously initialized with ``init()`` before use."""
-        super().__init__(name=name, ua_node=ua_node, server=server, parent=parent, browse_rules=browse_rules)
+        super().__init__(
+            name=name, segment=segment, ua_node=ua_node, server=server, parent=parent, browse_rules=browse_rules
+        )
 
         self._min_access_level: int | None = None
         self.final_result_data = FinalResultData(parent=self, server=server)

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Mapping
-from typing import Any
+from typing import Any, ClassVar
 
 from asyncua import ua
 from asyncua.common.node import Node
@@ -18,6 +18,8 @@ from opensmi.client.remote_callable import RemoteCallable
 
 class RemoteMethod(RemoteCallable):
     """The remote interface for a server-side `BaseMethod`."""
+
+    _folder: ClassVar[str | None] = "MethodSet"
 
     _ua_call: ua.NodeId
 

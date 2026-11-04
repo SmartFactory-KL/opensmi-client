@@ -7,10 +7,11 @@
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Flag, auto
-from pathlib import PurePosixPath
 from typing import Final, TypeAlias
 
-BrowseMatcher: TypeAlias = Callable[[PurePosixPath], bool]
+from opensmi.core.paths import ObjectPath
+
+BrowseMatcher: TypeAlias = Callable[[ObjectPath], bool]
 
 
 class BrowseFeature(Flag):
@@ -56,7 +57,7 @@ def browse_when(match: BrowseMatcher, *features: BrowseFeature) -> BrowseRule:
     return BrowseRule(match, combined)
 
 
-def evaluate_browse_features(rules: Iterable[BrowseRule], path: PurePosixPath) -> BrowseFeature:
+def evaluate_browse_features(rules: Iterable[BrowseRule], path: ObjectPath) -> BrowseFeature:
     """Evaluate the browse features applicable to an object.
 
     All matching rules contribute their features, which are combined
@@ -74,7 +75,7 @@ def evaluate_browse_features(rules: Iterable[BrowseRule], path: PurePosixPath) -
 # ------------------------------------------------------------------------------------------------------------
 
 
-def match_all(_path: PurePosixPath) -> bool:
+def match_all(_path: ObjectPath) -> bool:
     """Match every object."""
     return True
 
@@ -84,16 +85,31 @@ def match_name(name: str) -> BrowseMatcher:
     return lambda path: path.name == name
 
 
-def match_path(path: PurePosixPath | str) -> BrowseMatcher:
-    """Match an exact path."""
-    path = PurePosixPath(path)
-    return lambda current: current == path
+def match_path(path: ObjectPath | str) -> BrowseMatcher:
+    """Match an exact path, e.g. ``"/M1/Components/Gripper"``.
+
+    :raises ValueError: If ``path`` is a ``str`` that is no valid path.
+    """
+    expected = ObjectPath.of(path)
+    return lambda current: current == expected
 
 
-def match_path_prefix(prefix: PurePosixPath | str) -> BrowseMatcher:
-    """Match a path and all of its descendants."""
-    prefix = PurePosixPath(prefix)
-    return lambda path: path == prefix or prefix in path.parents
+def match_path_prefix(prefix: ObjectPath | str) -> BrowseMatcher:
+    """Match a path and all of its descendants.
+
+    :raises ValueError: If ``prefix`` is a ``str`` that is no valid path.
+    """
+    expected = ObjectPath.of(prefix)
+    return lambda path: path.is_relative_to(expected)
+
+
+def match_glob(pattern: str) -> BrowseMatcher:
+    """Match paths by glob ``pattern`` (see `ObjectPath.match`), e.g. ``"/M1/**/SkillSet/*"``.
+
+    :raises ValueError: If ``pattern`` is no valid pattern.
+    """
+    ObjectPath().match(pattern)  # check the pattern now, not on the first browsed object
+    return lambda path: path.match(pattern)
 
 
 def match_any(*matches: BrowseMatcher) -> BrowseMatcher:

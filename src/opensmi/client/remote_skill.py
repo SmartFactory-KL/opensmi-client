@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Collection, Iterable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from asyncua import ua
 from asyncua.common.methods import call_method
@@ -19,6 +19,7 @@ from asyncua.ua import LocalizedText
 from asyncua.ua.status_codes import StatusCodes
 from opensmi.core import Signal, SkillState
 from opensmi.core.errors import SkillHaltedError, SkillNotSuspendableError
+from opensmi.core.paths import ObjectPath
 from opensmi.core.subscription_manager import UaDataChangeSubscriber
 from opensmi.core.ua_node_util import get_children_browse_names, get_type_definition
 from typing_extensions import override
@@ -59,6 +60,8 @@ def _parse_state(val: str | LocalizedText) -> SkillState:
 class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
     """The remote interface for a server-side `BaseSkill`."""
 
+    _folder: ClassVar[str | None] = "SkillSet"
+
     _ua_nodes: _RemoteSkillUaNodes
 
     def __init__(
@@ -69,9 +72,12 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
         server: RemoteServer,
         parent: BaseRemoteComponent,
         browse_rules: Iterable[BrowseRule] | None,
+        segment: str | None = None,
     ) -> None:
         """Create a new instance. Must be asynchronously initialized with ``init()`` before use."""
-        super().__init__(name=name, ua_node=ua_node, server=server, parent=parent, browse_rules=browse_rules)
+        super().__init__(
+            name=name, segment=segment, ua_node=ua_node, server=server, parent=parent, browse_rules=browse_rules
+        )
 
         self._current_state = Sample(
             value=SkillState.HALTED, status=ua.StatusCode(ua.UInt32(StatusCodes.BadWaitingForInitialData))
@@ -263,3 +269,26 @@ class RemoteSkill(RemoteCallable, UaDataChangeSubscriber):
     def is_finite(self) -> bool:
         """Whether the remote skill is finite or not (= continuous)."""
         return self.ua_type.lower().startswith("finite")
+
+
+class RemoteSkillCheck(RemoteSkill):
+    """A feasibility or precondition check of a skill.
+
+    For now a skill-like object of the component, like the skill itself; only its path lies below its skill, e.g.
+    ``/M1/SkillSet/Pick/FeasibilityCheck``. Its ``segment`` is the check's browse name.
+    """
+
+    def __init__(self, *, skill: RemoteSkill, **kwargs: Any) -> None:
+        """Create a new instance for a check of ``skill``. Must be asynchronously initialized with ``init()``."""
+        self._skill = skill
+        super().__init__(**kwargs)
+
+    @property
+    def skill(self) -> RemoteSkill:
+        """The skill this check belongs to."""
+        return self._skill
+
+    @property
+    @override
+    def path(self) -> ObjectPath:
+        return self._skill.path / self._segment

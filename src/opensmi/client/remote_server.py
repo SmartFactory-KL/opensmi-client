@@ -13,8 +13,8 @@ import uuid
 from asyncio import Task
 from collections.abc import Awaitable, Iterable, Mapping
 from enum import Enum
-from pathlib import PurePosixPath
-from typing import Any, ClassVar, Never, Self
+
+from typing import TYPE_CHECKING, Any, ClassVar, Never, Self
 
 import structlog
 from asyncua import ua
@@ -31,6 +31,7 @@ from cryptography.hazmat._oid import ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import serialization
 from opensmi.core import Signal
 from opensmi.core.base_server import BaseServer
+from opensmi.core.paths import ObjectPath, unique_segments
 from opensmi.core.subscription_manager import SubscriptionManager, UaDataChangeSubscriber
 from opensmi.core.ua_node_util import get_child_without_ns, get_children_browse_names
 from typing_extensions import override
@@ -39,6 +40,9 @@ from opensmi.client.browse import DEFAULT_BROWSE_RULE, BrowseFeature, BrowseRule
 from opensmi.client.common import gather
 from opensmi.client.remote_machine import RemoteMachine
 from opensmi.client.remote_ua_object import RemoteUaObject
+
+if TYPE_CHECKING:
+    from opensmi.client.remote_variable_container import RemoteVariableContainer
 
 
 class RemoteServerStatus(Enum):
@@ -151,6 +155,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         )
 
         self._machines: dict[str, RemoteMachine] = {}
+        self._pending_aliases: list[tuple[RemoteVariableContainer, ua.NodeId, str]] = []
+        """Variables listed in a container that doesn't own them, attached once everything is browsed."""
 
         self.logger = structlog.getLogger(__name__, url=url, username=username)
 
@@ -369,7 +375,8 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             self._namespace_map[namespace] = ns_idx
 
         self._machines.clear()
-        self._ua_objects.clear()
+        self._pending_aliases.clear()
+        self._clear_ua_objects()
         await self.subscription_manager.clear_subscriptions()
         await self.subscription_manager.init()
 
@@ -398,13 +405,13 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
         await self.time_updated.send(val)
 
     @property
-    def path(self) -> PurePosixPath:
-        """Always ``/``."""
-        return PurePosixPath("/")
+    def path(self) -> ObjectPath:
+        """Always the root ``/``."""
+        return ObjectPath()
 
     async def _init_machine(self, machine: RemoteMachine) -> None:
         await machine.init()
-        self._machines[machine.name] = machine
+        self._machines[machine.path.name] = machine
 
     async def _browse_machines(self) -> None:
         """Iterate through all machines."""
@@ -426,20 +433,45 @@ class RemoteServer(BaseServer[RemoteUaObject], UaDataChangeSubscriber):
             ua_machines = await get_child_without_ns(self._ua_client.get_objects_node(), browse_name="Machines")
             result = await get_children_browse_names(ua_machines)
 
+        segments = {self.ua_to_node_id_definition(node.nodeid): node for node in result}
+        unique = {
+            segments[node_id]: segment
+            for node_id, segment in unique_segments(
+                (node_id, result[node].Name or "") for node_id, node in segments.items()
+            ).items()
+        }
         tasks: list[Awaitable] = []
         for child, browse_name in result.items():
             name = browse_name.Name
 
-            browse_features = evaluate_browse_features(self.browse_rules, self.path / name)
+            browse_features = evaluate_browse_features(self.browse_rules, self.path / unique[child])
             if BrowseFeature.MACHINES in browse_features:
                 machine = RemoteMachine(
                     name=name,
+                    segment=unique[child],
                     ua_node=child,
                     server=self,  # pyright: ignore[reportArgumentType]
                     browse_rules=self.browse_rules,
                 )
                 tasks.append(self._init_machine(machine))
         self.init_exceptions = await gather(tasks)
+        self._attach_aliases()
+
+    def _attach_aliases(self) -> None:
+        """Attach the aliases the variable containers found, now that every owning container is browsed."""
+        from opensmi.client.remote_variable import RemoteVariable  # prevent circular import
+
+        for container, node_id, segment in self._pending_aliases:
+            variable = self.get_ua_object_optional(node_id)
+            if isinstance(variable, RemoteVariable):
+                container._list_alias(variable, segment)  # noqa: SLF001
+            else:
+                self.logger.warning(
+                    "Variable listed in a container, but its owner wasn't browsed",
+                    path=str(container.path / segment),
+                    node_id=node_id.to_string(),
+                )
+        self._pending_aliases.clear()
 
     @property
     def status(self) -> RemoteServerStatus:

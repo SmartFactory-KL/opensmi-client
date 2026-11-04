@@ -35,10 +35,12 @@ class RemoteMachine(BaseRemoteComponent):
         ua_node: Node,
         server: RemoteServer,
         browse_rules: Iterable[BrowseRule] | None = None,
+        segment: str | None = None,
     ) -> None:
         """Create a new instance. Must be asynchronously initialized with ``init()`` before use."""
         super().__init__(
             name=name,
+            segment=segment,
             ua_node=ua_node,
             server=server,
             browse_rules=browse_rules,
@@ -61,8 +63,11 @@ class RemoteMachine(BaseRemoteComponent):
     async def _browse_users(self, ua_node: Node) -> None:
         tasks: list[Awaitable] = []
         users_browsed = await get_children_browse_names(ua_node)
+        segments = self._unique_segments(users_browsed)
         for user_node, browse_name in users_browsed.items():
-            user = RemoteUser(name=browse_name.Name, ua_node=user_node, parent=self, server=self.server)
+            user = RemoteUser(
+                name=browse_name.Name, segment=segments[user_node], ua_node=user_node, parent=self, server=self.server
+            )
             tasks.append(user.init())
             tasks.append(user.ua_read_type())
             self._users.append(user)

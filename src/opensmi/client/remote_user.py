@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from opensmi.core import Signal
 from opensmi.core.subscription_manager import UaDataChangeSubscriber
@@ -44,6 +44,8 @@ class RemoteUserData:
 
 class RemoteUser(RemoteUaObject["RemoteMachine"], UaDataChangeSubscriber):
     """The remote interface for a server-side `User`."""
+
+    _folder: ClassVar[str | None] = "Users"
 
     def __init__(
         self,
