@@ -1,0 +1,21 @@
+tests/integration/test_notifications.py
+  s_f48829d459afec::t_d00f131137355e 1-45
+pyproject.toml
+  s_f48829d459afec::t_3087053f427125 45,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "90265392f68a5e8a7a30f4354d3f873e7d9f71d3",
+  "prompts": {},
+  "sessions": {
+    "s_f48829d459afec": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "21f2014e-e364-4a52-9875-258bc15aac7e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carsten Harms <Carsten.Harms@dfki.de>"
+    }
+  }
+}
