@@ -218,15 +218,17 @@ class RemoteLock(RemoteUaObject["BaseRemoteComponent"], UaDataChangeSubscriber):
 
     # -------------------------------------------------------------------------------------------------------
 
-    async def init_lock(self) -> None:
+    async def init_lock(self, context: str = "") -> None:
         """Acquire the lock.
 
         On success, we hold the lock; there is no need to wait for `locked_by_us`. The cache is updated
         by the subscription and may show the old state for up to one publishing interval.
 
+        :param context: Free text that tells the server what this client is doing. Sent as the input argument
+            ``Context`` of ``InitLock`` (OPC 10000-100, 7.5); DI does not mark ``Context`` as optional.
         :raises UaError: If the server rejects the call, e.g. the lock is already held or the user is not permitted.
         """
-        await self.ua_node.call_method(self._ua_nodes.InitLock)
+        await self.ua_node.call_method(self._ua_nodes.InitLock, ua.Variant(context, ua.VariantType.String))
 
     async def break_lock(self) -> None:
         """Take over the lock from its current holder.
