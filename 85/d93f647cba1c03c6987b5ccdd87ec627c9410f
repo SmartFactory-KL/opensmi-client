@@ -1,0 +1,21 @@
+.github/workflows/checks.yml
+  s_fef79205026aae::t_250256246fbefc 19,41-55,58
+.github/workflows/python-publish.yml
+  s_fef79205026aae::t_994f7213251a17 26,38,40,50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "85d93f647cba1c03c6987b5ccdd87ec627c9410f",
+  "prompts": {},
+  "sessions": {
+    "s_fef79205026aae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "218442e0-55d5-4906-9f2e-75a47e66bdf4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carsten Harms <Carsten.Harms@dfki.de>"
+    }
+  }
+}
