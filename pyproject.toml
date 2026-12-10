@@ -42,7 +42,7 @@ requires-python = ">=3.11"
 
 dependencies = [
     "asyncua~=2.1.0",
-    "opensmi-core>=0.7.1,<0.8",
+    "opensmi-core>=0.7.1,<0.9",
 ]
 
 [project.urls]
